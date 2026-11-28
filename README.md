@@ -12,6 +12,25 @@ npm run dev
 
 `.env` is git-ignored. Never commit real secrets; `.env.example` is the only env file that belongs in the repo.
 
+## Supabase password recovery (email code flow)
+
+Flow: **Sign in → Forgot password** (`/forgot-password`, enter email) → **Enter code** (`/reset-password`, 6-digit code from Gmail, resend timer) → **New password** (same page, show/hide toggles + live rules) → back to **Sign in** with a green "Password updated" banner.
+
+Dashboard setup (Supabase → your project):
+
+1. **Authentication → URL Configuration**
+   - Site URL: `https://aniyaman.vercel.app`
+   - Redirect URLs (add all):
+     - `https://aniyaman.vercel.app/**`
+     - `http://127.0.0.1:5173/**`
+     - `http://localhost:5173/**` (optional, if you ever open the dev server that way)
+2. **Authentication → Email Templates → Reset Password**: paste `supabase/templates/recovery.html`. The template must contain `{{ .Token }}`, otherwise the email has no code. Keep `{{ .ConfirmationURL }}` as the fallback link.
+3. **Authentication → SMTP Settings**: enable **custom SMTP** before going live. Supabase's built-in mailer is for testing only (very low hourly cap, and only delivers to your project's team members), so real borrowers will not get codes without custom SMTP.
+4. **Email OTP length** must be `6` (matches `RECOVERY_CODE_LENGTH` in `src/lib/auth.ts`). Default **Email OTP expiration** is 1 hour; shorten it if you prefer (e.g. 900 seconds).
+5. No SQL migration is needed. Password rules are enforced in the app (`validatePassword`: 8+ characters, a letter and a number); set **Authentication → Sign In / Providers → Email → Minimum password length** to 8 so the server agrees.
+
+`vercel.json` rewrites every path to `/index.html` so refreshing `/reset-password` or `/forgot-password` works in production. The dev server is pinned to `http://127.0.0.1:5173` (`vite.config.ts`, `strictPort`) so it always matches the Redirect URL allow-list.
+
 ## Scripts
 
 | Command | What it does |

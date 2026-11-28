@@ -4,11 +4,12 @@ import AuthLayout from '../../components/AuthLayout';
 import { Alert, Button, Field, TextInput } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { collectErrors, hasErrors, normalizeMobile, validateEmail, validateMobile, validateName, validatePassword, type FieldErrors } from '../../utils/validators';
+import { getErrorMessage } from '../../utils/errors';
 
 type Key = 'firstName' | 'middleName' | 'lastName' | 'email' | 'mobile' | 'password' | 'confirm' | 'terms';
 
 export default function SignUp() {
-  const { signUp } = useAuth();
+  const { signUp, signOut } = useAuth();
   const navigate = useNavigate();
   const [form, setForm] = useState({ firstName: '', middleName: '', lastName: '', email: '', mobile: '', password: '', confirm: '' });
   const [terms, setTerms] = useState(false);
@@ -35,21 +36,36 @@ export default function SignUp() {
     if (hasErrors(found)) return;
 
     setSubmitting(true);
-    const result = await signUp({
-      email: form.email,
-      password: form.password,
-      firstName: form.firstName,
-      middleName: form.middleName,
-      lastName: form.lastName,
-      mobileNumber: normalizeMobile(form.mobile),
-    });
-    setSubmitting(false);
-    if (result.error) {
-      setFormError(result.error);
-      return;
+    try {
+      const email = form.email.trim().toLowerCase();
+      const result = await signUp({
+        email,
+        password: form.password,
+        firstName: form.firstName,
+        middleName: form.middleName,
+        lastName: form.lastName,
+        mobileNumber: normalizeMobile(form.mobile),
+      });
+      if (result.error) {
+        setFormError(result.error);
+        return;
+      }
+
+      if (!result.needsEmailVerification) await signOut();
+      navigate('/signin', {
+        replace: true,
+        state: {
+          email,
+          notice: result.needsEmailVerification
+            ? 'Your account was created. Check your email to confirm your address, then sign in.'
+            : 'Your account was created. You can now sign in.',
+        },
+      });
+    } catch (error) {
+      setFormError(getErrorMessage(error));
+    } finally {
+      setSubmitting(false);
     }
-    if (result.needsEmailVerification) navigate('/verify-email', { state: { email: form.email.trim() } });
-    // Otherwise a session already exists and <PublicOnly> redirects automatically.
   }
 
   return (
@@ -80,11 +96,18 @@ export default function SignUp() {
           <TextInput id="confirm" type="password" autoComplete="new-password" value={form.confirm} onChange={set('confirm')} invalid={!!errors.confirm} />
         </Field>
         <div>
-          <label className="flex items-start gap-2 text-sm text-ink">
-            <input type="checkbox" checked={terms} onChange={(e) => setTerms(e.target.checked)} className="mt-0.5 h-4 w-4 rounded border-line accent-green-700" />
+          <label className="flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border border-line-strong bg-canvas px-3 py-2.5 text-sm font-medium leading-5 text-ink transition-colors has-[:checked]:border-forest has-[:checked]:bg-forest-soft">
+            <input
+              type="checkbox"
+              checked={terms}
+              onChange={(e) => setTerms(e.target.checked)}
+              aria-invalid={!!errors.terms || undefined}
+              aria-describedby={errors.terms ? 'signup-terms-error' : undefined}
+              className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-2 border-forest accent-[var(--color-forest)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-crop"
+            />
             <span>I agree to the AniYaman terms of service and consent to the processing of my personal data for loan evaluation.</span>
           </label>
-          {errors.terms && <p className="mt-1 text-xs text-red-700">{errors.terms}</p>}
+          {errors.terms && <p id="signup-terms-error" className="mt-1 text-xs text-red-700" role="alert">{errors.terms}</p>}
         </div>
         <Button type="submit" loading={submitting} className="w-full">
           Create account

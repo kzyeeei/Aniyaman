@@ -16,10 +16,41 @@ import { getErrorMessage, unwrap } from '../utils/errors';
 type Filter = 'all' | 'unread';
 
 function notificationPath(notification: NotificationRow, staff: boolean) {
-  if (staff) return notification.type === 'application_update' ? '/staff?tab=credit' : '/staff?tab=collections';
+  if (staff) {
+    const params = new URLSearchParams();
+    if (notification.type === 'application_update') {
+      params.set('tab', 'credit');
+      if (notification.application_id) params.set('applicationId', notification.application_id);
+    } else if (notification.type === 'payment_update') {
+      params.set('tab', 'collections');
+      params.set('collectionSection', 'payments');
+      params.set('paymentStatus', 'pending');
+      if (notification.payment_id) params.set('paymentId', notification.payment_id);
+    } else if (notification.type === 'loan_product_update') {
+      params.set('tab', 'products');
+    } else {
+      params.set('tab', notification.loan_id ? 'collections' : 'overview');
+      if (notification.loan_id) {
+        params.set('collectionSection', 'queue');
+        params.set('loanId', notification.loan_id);
+      }
+    }
+    return `/staff?${params.toString()}`;
+  }
+  if (notification.type === 'loan_product_update') {
+    return `/app/products${notification.loan_product_id ? `?product=${notification.loan_product_id}` : ''}`;
+  }
+  if (notification.type === 'application_update') {
+    return notification.application_id
+      ? `/app/applications/${notification.application_id}`
+      : notification.loan_id
+        ? `/app/loans/${notification.loan_id}`
+      : '/app/applications';
+  }
+  if (notification.type === 'payment_update') {
+    return `/app/payments${notification.payment_id ? `?payment=${notification.payment_id}` : ''}`;
+  }
   if (notification.loan_id) return `/app/loans/${notification.loan_id}`;
-  if (notification.type === 'application_update') return '/app/applications';
-  if (notification.type === 'payment_update') return '/app/payments';
   return '/app';
 }
 
@@ -33,6 +64,7 @@ export default function NotificationCenter() {
   const [page, setPage] = useState(0);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [realtimeError, setRealtimeError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   const query = useQuery(
@@ -111,7 +143,16 @@ export default function NotificationCenter() {
         },
         () => reloadRef.current(),
       )
-      .subscribe();
+      .subscribe((status, subscriptionError) => {
+        if (status === 'SUBSCRIBED') {
+          setRealtimeError(null);
+          reloadRef.current();
+        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
+          setRealtimeError(subscriptionError
+            ? getErrorMessage(subscriptionError)
+            : 'Live notifications are temporarily unavailable.');
+        }
+      });
 
     return () => {
       void supabase.removeChannel(channel);
@@ -250,6 +291,11 @@ export default function NotificationCenter() {
             <Alert tone="warning" className="mx-3 mt-3" title="Showing your last loaded notifications">
               {query.error}{' '}
               <button type="button" className="inline-flex min-h-11 items-center font-semibold underline" onClick={query.reload}>Refresh</button>
+            </Alert>
+          )}
+          {realtimeError && (
+            <Alert tone="warning" className="mx-3 mt-3" title="Live updates are unavailable">
+              {realtimeError} Notifications will refresh when you reopen the app or reconnect.
             </Alert>
           )}
           <div className="min-h-0 flex-1 overflow-y-auto p-3">

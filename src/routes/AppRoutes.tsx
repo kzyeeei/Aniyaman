@@ -7,6 +7,8 @@ import { PublicOnly, RequireAuth, RequireRole, RequireVerified, RoleHome } from 
 
 import SignIn from '../pages/auth/SignIn';
 import SignUp from '../pages/auth/SignUp';
+import ForgotPassword from '../pages/auth/ForgotPassword';
+import ResetPassword from '../pages/auth/ResetPassword';
 import VerifyEmail from '../pages/auth/VerifyEmail';
 import AuthCallback from '../pages/auth/AuthCallback';
 const Dashboard = lazy(() => import('../pages/borrower/Dashboard'));
@@ -49,7 +51,9 @@ export default function AppRoutes() {
       <Route element={<PublicOnly />}>
         <Route path="/signin" element={<SignIn />} />
         <Route path="/signup" element={<SignUp />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
       </Route>
+      <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/verify-email" element={<VerifyEmail />} />
       <Route path="/auth/callback" element={<AuthCallback />} />
 

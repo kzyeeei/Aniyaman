@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { logActivity, logProfileChanges } from '../lib/activity';
+import { markRecoveryPending } from '../lib/auth';
 import type { Profile, ProfileUpdate, UserRole } from '../types/domain';
 import { getErrorMessage } from '../utils/errors';
 
@@ -118,6 +119,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, next) => {
+      // Tapped the reset link in the email: remember it so /reset-password opens on the new-password step.
+      if (event === 'PASSWORD_RECOVERY' && next) markRecoveryPending(next.user.email);
       setSession(next);
       const nextUserId = next?.user.id ?? null;
       const storedVerifiedUserId = window.sessionStorage.getItem(PIN_VERIFIED_USER_STORAGE_KEY);

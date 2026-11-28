@@ -645,7 +645,7 @@ export default function Profile() {
                 <TextInput id="mobile" className="tabular-nums" type="tel" autoComplete="tel" value={form.mobile} onChange={(event) => changeField('mobile', event.target.value)} />
               </Field>
               <Field label="BIRTH DATE" htmlFor="birthDate" error={errors.birthDate} required>
-                <TextInput id="birthDate" className="tabular-nums" type="date" max={phToday()} value={form.birthDate} onChange={(event) => changeField('birthDate', event.target.value)} />
+                <TextInput id="birthDate" className="h-11 min-w-0 w-full max-w-full tabular-nums" type="date" max={phToday()} value={form.birthDate} onChange={(event) => changeField('birthDate', event.target.value)} />
               </Field>
               <Field label="STREET / HOUSE / LOT" htmlFor="addressLine" error={errors.addressLine} required>
                 <TextInput id="addressLine" autoComplete="address-line1" value={form.addressLine} onChange={(event) => changeField('addressLine', event.target.value)} />

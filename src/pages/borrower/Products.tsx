@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import RepaymentEstimator from '../../components/RepaymentEstimator';
 import Icon from '../../components/Icon';
 import { Badge, Card, Display, EmptyState, ErrorState, Field, PageHeader, PageLoader, Select, TextInput, FilterBar } from '../../components/ui';
@@ -12,6 +12,7 @@ import { unwrap } from '../../utils/errors';
 import { formatPHP } from '../../utils/money';
 
 export default function Products() {
+  const [searchParams] = useSearchParams();
   const [search, setSearch] = useState('');
   const [loanType, setLoanType] = useState<'all' | LoanType>('all');
   const [sort, setSort] = useState<'name' | 'rate' | 'amount'>('name');
@@ -26,7 +27,14 @@ export default function Products() {
       .subscribe();
     return () => { void supabase.removeChannel(channel); };
   }, [reload]);
-  const products = data ?? [];
+  const products = useMemo(() => data ?? [], [data]);
+  const notificationProductId = searchParams.get('product');
+  useEffect(() => {
+    if (loading || !notificationProductId || !products.some((product) => product.id === notificationProductId)) return;
+    const productCard = document.getElementById(`loan-product-${notificationProductId}`);
+    productCard?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    productCard?.focus({ preventScroll: true });
+  }, [loading, notificationProductId, products]);
   const visible = (() => {
     const term = search.trim().toLowerCase();
     return products
@@ -78,7 +86,13 @@ export default function Products() {
           ) : (
             <div className="grid gap-5 md:grid-cols-2">
               {visible.map((p) => (
-                <Card key={p.id} className="flex flex-col">
+                <div
+                  key={p.id}
+                  id={`loan-product-${p.id}`}
+                  tabIndex={-1}
+                  className="min-w-0 rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-crop"
+                >
+                <Card className={`flex h-full flex-col ${notificationProductId === p.id ? 'ring-2 ring-crop ring-offset-2' : ''}`}>
                   <div className="flex items-start justify-between gap-3">
                     <Display as="h2" className="text-xl">{p.name}</Display>
                     <Badge tone="green">{LOAN_TYPE_LABELS[p.loan_type]}</Badge>
@@ -126,6 +140,7 @@ export default function Products() {
                     </button>
                   </div>
                 </Card>
+                </div>
               ))}
             </div>
           )}

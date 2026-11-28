@@ -32,6 +32,8 @@ const FRIENDLY: [RegExp, string][] = [
   [/failed to fetch|networkerror|network request failed|load failed|err_internet_disconnected|network error/i, 'Cannot reach the server. Check your internet connection and try again.'],
   [/timed? ?out|timeout|aborterror|gateway time-?out|status (code )?504/i, 'The server took too long to respond. Please try again in a moment.'],
   [/status (code )?(500|502|503)|internal server error|service unavailable|bad gateway/i, 'The service is temporarily unavailable. Please try again in a few minutes.'],
+  [/error sending (recovery|confirmation|magic link|email)|smtp|unexpected_failure/i, 'We could not send the email right now. Please try again in a few minutes.'],
+  [/auth session missing|session_not_found|session from session_id claim/i, 'Your reset session has expired. Request a new code to continue.'],
   [/password should be at least/i, 'Password must be at least 8 characters.'],
   [/new password should be different/i, 'Choose a password you have not used before.'],
   [/row-level security|violates row-level|permission denied|not authorized|42501/i, 'You do not have permission to do that.'],

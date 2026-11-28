@@ -240,5 +240,6 @@ export const NOTIFICATION_TYPE_LABELS: Record<NotificationType, string> = {
   overdue_alert: 'Overdue alert',
   application_update: 'Application update',
   payment_update: 'Payment update',
+  loan_product_update: 'New loan product',
   general: 'General',
 };

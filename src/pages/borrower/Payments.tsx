@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { Alert, Badge, Button, Card, EmptyState, ErrorState, Field, PageHeader, PageLoader, Select, Stat, TextInput, FilterBar } from '../../components/ui';
 import { buttonClass, cx } from '../../components/ui-utils';
@@ -124,7 +124,7 @@ export default function Payments() {
   const { user } = useAuth();
   const uid = user?.id;
   const location = useLocation();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const submitted = (location.state as { submitted?: string } | null)?.submitted;
   const [filter, setFilter] = useState<Filter>(() =>
     FILTERS.find((item) => item.value === searchParams.get('status'))?.value ?? 'all');
@@ -141,7 +141,8 @@ export default function Payments() {
     ]);
     return { payments: unwrap(payments), loans: unwrap(loans) };
   }, [uid]);
-  const payments = data?.payments ?? [];
+  const payments = useMemo(() => data?.payments ?? [], [data?.payments]);
+  const notificationPaymentId = searchParams.get('payment');
   const loanNo = new Map((data?.loans ?? []).map((l) => [l.id, l.loan_no]));
   const visible = (() => {
     const term = search.trim().toLowerCase();
@@ -163,6 +164,15 @@ export default function Payments() {
   const rejectedCount = payments.filter((p) => p.status === 'rejected').length;
   const verifiedTotal = sumMoney(payments.filter((p) => p.status === 'verified').map((p) => p.amount));
   const pendingTotal = sumMoney(payments.filter((p) => p.status === 'pending').map((p) => p.amount));
+
+  function togglePayment(paymentId: string) {
+    if (notificationPaymentId) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('payment');
+      setSearchParams(next, { replace: true });
+    }
+    setOpenId((current) => (notificationPaymentId ?? current) === paymentId ? null : paymentId);
+  }
 
   return (
     <div className="space-y-6">
@@ -248,12 +258,12 @@ export default function Payments() {
         <Card className="!p-0 overflow-hidden">
           <ul className="divide-y divide-line">
             {visible.map((p) => {
-              const open = openId === p.id;
+              const open = notificationPaymentId ? notificationPaymentId === p.id : openId === p.id;
               return (
                 <li key={p.id}>
                   <button
                     type="button"
-                    onClick={() => setOpenId(open ? null : p.id)}
+                    onClick={() => togglePayment(p.id)}
                     aria-expanded={open}
                     className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-3 text-left hover:bg-canvas"
                   >

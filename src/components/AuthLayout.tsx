@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import Logo from './Logo';
 import { Display } from './ui';
 import OfflineBanner from './OfflineBanner';
@@ -34,11 +35,11 @@ export default function AuthLayout({ title, subtitle, children, showHeader = tru
       <div className="relative z-20"><OfflineBanner /></div>
 
       <main className="relative z-10 mx-auto flex w-full max-w-md flex-1 flex-col items-center justify-center px-4 py-8 pt-[max(2rem,env(safe-area-inset-top))] pb-[max(2rem,env(safe-area-inset-bottom))]">
-        <a href="/" aria-label="AniYaman home" className="relative mb-4 block rounded-lg">
+        <Link to="/" aria-label="AniYaman home" className="relative mb-4 block rounded-lg">
           {/* soft light halo so the green wordmark stays readable over the bright sky */}
           <span aria-hidden="true" className="pointer-events-none absolute -inset-x-6 -inset-y-4 bg-[radial-gradient(closest-side,rgba(255,255,255,0.78),rgba(255,255,255,0)_100%)]" />
           <Logo priority className="relative mx-auto w-64 drop-shadow-[0_1px_2px_rgba(255,255,255,0.8)] sm:w-72" />
-        </a>
+        </Link>
 
         <div className="auth-card relative w-full overflow-hidden rounded-3xl border border-line bg-surface p-6 shadow-[0_24px_48px_-24px_rgb(18_56_32/0.45)] sm:p-8">
           {showHeader && (

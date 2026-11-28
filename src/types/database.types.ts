@@ -548,12 +548,15 @@ export type Database = {
       }
       notifications: {
         Row: {
+          application_id: string | null
           created_at: string
           dedupe_key: string | null
           id: string
           is_read: boolean
           loan_id: string | null
+          loan_product_id: string | null
           message: string
+          payment_id: string | null
           read_at: string | null
           schedule_id: string | null
           title: string
@@ -561,12 +564,15 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          application_id?: string | null
           created_at?: string
           dedupe_key?: string | null
           id?: string
           is_read?: boolean
           loan_id?: string | null
+          loan_product_id?: string | null
           message: string
+          payment_id?: string | null
           read_at?: string | null
           schedule_id?: string | null
           title: string
@@ -574,12 +580,15 @@ export type Database = {
           user_id: string
         }
         Update: {
+          application_id?: string | null
           created_at?: string
           dedupe_key?: string | null
           id?: string
           is_read?: boolean
           loan_id?: string | null
+          loan_product_id?: string | null
           message?: string
+          payment_id?: string | null
           read_at?: string | null
           schedule_id?: string | null
           title?: string
@@ -587,6 +596,13 @@ export type Database = {
           user_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "notifications_application_id_fkey"
+            columns: ["application_id"]
+            isOneToOne: false
+            referencedRelation: "loan_applications"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "notifications_loan_id_fkey"
             columns: ["loan_id"]
@@ -600,6 +616,20 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "v_collection_queue"
             referencedColumns: ["loan_id"]
+          },
+          {
+            foreignKeyName: "notifications_loan_product_id_fkey"
+            columns: ["loan_product_id"]
+            isOneToOne: false
+            referencedRelation: "loan_products"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "notifications_payment_id_fkey"
+            columns: ["payment_id"]
+            isOneToOne: false
+            referencedRelation: "payments"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "notifications_schedule_id_fkey"
@@ -1164,6 +1194,7 @@ export type Database = {
         | "overdue_alert"
         | "application_update"
         | "payment_update"
+        | "loan_product_update"
         | "general"
       payment_channel: "online_banking" | "e_wallet" | "payment_center"
       payment_status: "pending" | "verified" | "rejected"
@@ -1343,6 +1374,7 @@ export const Constants = {
         "overdue_alert",
         "application_update",
         "payment_update",
+        "loan_product_update",
         "general",
       ],
       payment_channel: ["online_banking", "e_wallet", "payment_center"],

@@ -21,6 +21,32 @@ export function validateEmail(value: string): Check {
   return EMAIL_RE.test(v) ? null : 'Enter a valid email address.';
 }
 
+const DOMAIN_TYPOS: Record<string, string> = {
+  'gmial.com': 'gmail.com',
+  'gmai.com': 'gmail.com',
+  'gmail.con': 'gmail.com',
+  'gmail.co': 'gmail.com',
+  'gmail.cm': 'gmail.com',
+  'gmail.om': 'gmail.com',
+  'gmil.com': 'gmail.com',
+  'gnail.com': 'gmail.com',
+  'gmaill.com': 'gmail.com',
+  'gamil.com': 'gmail.com',
+  'yaho.com': 'yahoo.com',
+  'yahoo.con': 'yahoo.com',
+  'hotmial.com': 'hotmail.com',
+  'hotmail.con': 'hotmail.com',
+};
+
+/** Returns a corrected address when the domain looks like a common typo (e.g. name@gmial.com), else null. */
+export function suggestEmailFix(value: string): string | null {
+  const v = value.trim().toLowerCase();
+  if (EMAIL_RE.test(v) === false) return null;
+  const at = v.lastIndexOf('@');
+  const fixed = DOMAIN_TYPOS[v.slice(at + 1)];
+  return fixed ? `${v.slice(0, at)}@${fixed}` : null;
+}
+
 export function validatePassword(value: string): Check {
   if (!value) return 'Enter a password.';
   if (value.length < 8) return 'Use at least 8 characters.';

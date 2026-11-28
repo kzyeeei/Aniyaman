@@ -372,19 +372,24 @@ function CreditEvaluationView({
   reload: () => void;
 }) {
   const { user } = useAuth();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const notificationApplicationId = searchParams.get('applicationId');
+  const initialApplication = data.applications.find((application) => application.id === notificationApplicationId);
+  const initialProduct = initialApplication
+    ? data.products.find((product) => product.id === initialApplication.product_id)
+    : undefined;
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<ApplicationFilter>(() =>
     APP_FILTERS.find((filter) => filter.value === searchParams.get('applicationStatus'))?.value ?? 'all');
   const [sort, setSort] = useState<'oldest' | 'newest' | 'amount'>('oldest');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialApplication?.id ?? null);
   const [decision, setDecision] = useState<'approved' | 'rejected'>('approved');
-  const [income, setIncome] = useState('');
+  const [income, setIncome] = useState(initialApplication ? String(initialApplication.monthly_income) : '');
   const [expenses, setExpenses] = useState('');
-  const [obligations, setObligations] = useState('');
-  const [approvedAmount, setApprovedAmount] = useState('');
-  const [approvedTerm, setApprovedTerm] = useState('');
-  const [approvedRate, setApprovedRate] = useState('');
+  const [obligations, setObligations] = useState(initialApplication ? String(initialApplication.declared_monthly_obligations) : '');
+  const [approvedAmount, setApprovedAmount] = useState(initialApplication ? String(initialApplication.requested_amount) : '');
+  const [approvedTerm, setApprovedTerm] = useState(initialApplication ? String(initialApplication.term_months) : '');
+  const [approvedRate, setApprovedRate] = useState(initialProduct ? String(initialProduct.annual_interest_rate) : '');
   const [remarks, setRemarks] = useState('');
   const [checklist, setChecklist] = useState<UnderwritingChecklist>({ ...EMPTY_CHECKLIST });
   const [error, setError] = useState<string | null>(null);
@@ -460,6 +465,11 @@ function CreditEvaluationView({
   const rate = approvedRate.trim() !== '' && /^\d+(\.\d{1,2})?$/.test(approvedRate) ? Number(approvedRate) : null;
 
   function selectApplication(application: QueueApplication) {
+    if (searchParams.get('applicationId') !== application.id) {
+      const next = new URLSearchParams(searchParams);
+      next.set('applicationId', application.id);
+      setSearchParams(next, { replace: true });
+    }
     setSelectedId(application.id);
     setIncome(String(application.monthly_income));
     setExpenses('');
@@ -922,7 +932,7 @@ function CollectionsView({
   const [paymentForm, setPaymentForm] = useState<PaymentForm>(EMPTY_PAYMENT);
   const [collectionForm, setCollectionForm] = useState<CollectionForm>(EMPTY_COLLECTION);
   const [rejectReasons, setRejectReasons] = useState<Record<string, string>>({});
-  const [expandedPayment, setExpandedPayment] = useState<string | null>(null);
+  const [expandedPayment, setExpandedPayment] = useState<string | null>(() => searchParams.get('paymentId'));
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -1946,11 +1956,16 @@ export default function StaffWorkspace() {
               )
             )}
             {selectedTab === 'credit' && canEvaluate ? (
-              <CreditEvaluationView data={data} reload={reload} />
+              <CreditEvaluationView key={params.get('applicationId') ?? 'queue'} data={data} reload={reload} />
             ) : selectedTab === 'audit' && canViewActivity ? (
               <ActivityLogView />
             ) : (
-              <CollectionsView data={data} reload={reload} canCollect={canCollect} />
+              <CollectionsView
+                key={`${params.get('collectionSection') ?? ''}:${params.get('paymentStatus') ?? ''}:${params.get('paymentId') ?? ''}`}
+                data={data}
+                reload={reload}
+                canCollect={canCollect}
+              />
             )}
           </>
         ) : null}

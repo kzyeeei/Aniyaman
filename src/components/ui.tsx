@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ComponentPropsWithRef, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 import { useEscape } from '../hooks/useEscape';
 import Icon from './Icon';
@@ -33,7 +33,7 @@ const inputClass = (invalid?: boolean) =>
     invalid ? 'border-red-400 focus:border-red-500 focus:ring-red-500/15' : 'border-line focus:border-crop focus:ring-crop/15',
   );
 
-export function TextInput({ invalid, className, ...rest }: InputHTMLAttributes<HTMLInputElement> & { invalid?: boolean }) {
+export function TextInput({ invalid, className, ...rest }: ComponentPropsWithRef<'input'> & { invalid?: boolean }) {
   return <input className={cx(inputClass(invalid), className)} aria-invalid={invalid || undefined} {...rest} />;
 }
 export function Select({ invalid, className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement> & { invalid?: boolean }) {
