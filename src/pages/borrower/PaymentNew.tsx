@@ -4,6 +4,7 @@ import { Alert, Button, Card, EmptyState, ErrorState, Field, Modal, PageHeader, 
 import { buttonClass, cx } from '../../components/ui-utils';
 import { ChannelPicker, ProviderPicker } from '../../components/PaymentMethod';
 import SecurityPinKeypad from '../../components/SecurityPinKeypad';
+import { PaymentReceiptModal, type PaymentReceiptData } from '../../components/ReceiptModal';
 import { refreshNotifications } from '../../lib/notifications';
 import { logActivity } from '../../lib/activity';
 import { useAuth } from '../../context/AuthContext';
@@ -109,6 +110,7 @@ export default function PaymentNew() {
   const [errors, setErrors] = useState<FieldErrors<Key>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [submittedReceipt, setSubmittedReceipt] = useState<PaymentReceiptData | null>(null);
   // Synchronous lock: state updates are async, so two rapid PIN completions could both pass a state check.
   const submitLock = useRef(false);
 
@@ -298,6 +300,16 @@ export default function PaymentNew() {
         `${response.payment_no} submitted for ${loan.loan_no} · ${formatPHP(amountDec)} via ${providerName}.`,
       );
       refreshNotifications();
+      // Show the official e-receipt right away; fall back to the Payments list if it cannot be loaded.
+      const created = await supabase.from('payments').select('*').eq('payment_no', response.payment_no).eq('borrower_id', user.id).maybeSingle();
+      if (created.data) {
+        setPinPromptOpen(false);
+        setPin('');
+        setSubmittedReceipt({ payment: created.data, loan, allocations: [] });
+        submitLock.current = false;
+        setSubmitting(false);
+        return;
+      }
       navigate('/app/payments', { replace: true, state: { submitted: response.payment_no } });
     } catch (err) {
       if (uploaded) await supabase.storage.from(STORAGE_BUCKETS.paymentProofs).remove([path]);
@@ -596,6 +608,14 @@ export default function PaymentNew() {
           Back to payment details
         </Button>
       </Modal>
+      <PaymentReceiptModal
+        data={submittedReceipt}
+        onClose={() => {
+          const paymentNo = submittedReceipt?.payment.payment_no;
+          setSubmittedReceipt(null);
+          navigate('/app/payments', { replace: true, state: { submitted: paymentNo } });
+        }}
+      />
     </div>
   );
 }

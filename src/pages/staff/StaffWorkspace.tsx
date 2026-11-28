@@ -1628,7 +1628,7 @@ function CollectionsView({
                       </dl>
                       <div className="flex flex-wrap gap-2">
                       <Button variant="secondary" onClick={() => setReceipt({ payment, loan: loan ?? undefined, borrowerName: borrowerName(person), borrowerEmail: person?.email, borrowerMobile: person?.mobile_number, allocations: allocations.map((allocation) => ({ allocation, schedule: scheduleMap.get(allocation.schedule_id) })) })}>
-                        <Icon name="download" className="h-4 w-4" />Receipt
+                        <Icon name="file" className="h-4 w-4" />E-receipt
                       </Button>
                       {payment.proof_path && (
                         <Button variant="secondary" loading={openingProofId === payment.id} disabled={openingProofId !== null} onClick={() => void openPaymentProof(payment)}>

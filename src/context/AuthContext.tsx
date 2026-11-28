@@ -463,7 +463,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const updatePassword = useCallback<AuthContextValue['updatePassword']>(async (newPassword) => {
     const { error } = await supabase.auth.updateUser({ password: newPassword });
     if (!error) logActivity('Password changed', 'security', 'Account password was changed.');
-    return { error: error ? getErrorMessage(error) : null };
+    if (!error) return { error: null };
+    const raw = `${(error as { code?: string }).code ?? ''} ${error.message}`;
+    if (/same_password|different from the old password/i.test(raw)) return { error: 'Choose a password you have not used before.' };
+    if (/session.*(missing|not found)|not authenticated|jwt/i.test(raw)) return { error: 'Your reset session expired. Request a new code and try again.' };
+    return { error: getErrorMessage(error) };
   }, []);
 
   const markPinVerified = useCallback(() => {

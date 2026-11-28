@@ -9,7 +9,6 @@ import {
 import { formatDate, formatDateTime } from './dates';
 import { remainingBalance } from './amortization';
 import { formatPHP, sumMoney } from './money';
-import { getPaymentBrand } from './paymentBrands';
 
 export interface PaymentReceiptData {
   payment: Payment;
@@ -20,151 +19,49 @@ export interface PaymentReceiptData {
   allocations: { allocation: PaymentAllocation; schedule: ScheduleRow | undefined }[];
 }
 
-const WIDTH = 60;
-const rule = (char = '-') => char.repeat(WIDTH);
-const center = (text: string) => ' '.repeat(Math.max(0, Math.floor((WIDTH - text.length) / 2))) + text;
-const line = (label: string, value: string) => {
-  const gap = Math.max(2, WIDTH - label.length - value.length);
-  return `${label}${' '.repeat(gap)}${value}`;
-};
+/* ---------- Shared helpers ---------- */
 
-function receiptFileName(data: PaymentReceiptData, ext: 'txt' | 'html'): string {
+export function receiptFileName(data: PaymentReceiptData, ext: 'png' | 'pdf'): string {
   const safe = data.payment.payment_no.replace(/[^A-Za-z0-9_-]+/g, '-');
   return `AniYaman-Receipt-${safe}.${ext}`;
 }
 
-function methodText(payment: Payment): string {
-  return `${PAYMENT_CHANNEL_LABELS[payment.channel]}${payment.provider ? ` - ${payment.provider}` : ''}`;
+export function receiptMethodText(payment: Payment): string {
+  return `${PAYMENT_CHANNEL_LABELS[payment.channel]}${payment.provider ? ` · ${payment.provider}` : ''}`;
 }
 
-function methodHtml(payment: Payment): string {
-  const provider = payment.provider ?? '';
-  const brand = getPaymentBrand(provider);
-  const label = esc(PAYMENT_CHANNEL_LABELS[payment.channel]);
-  if (!provider || !brand) return `${label}${provider ? ` · ${esc(provider)}` : ''}`;
-  return `${label} · <strong class="provider-wordmark" style="color:${brand.color}">${esc(brand.name)}</strong>`;
-}
-
-function statusNote(payment: Payment): string | null {
+export function receiptStatusNote(payment: Payment): string | null {
   if (payment.status === 'pending') return 'This payment is awaiting verification. It is not an official receipt until verified.';
   if (payment.status === 'rejected') return `This payment was rejected and was not applied to the loan.${payment.rejection_reason ? ` Reason: ${payment.rejection_reason}` : ''}`;
   return null;
 }
 
-/** Plain-text receipt (UTF-8 with BOM so Windows Notepad shows the peso sign). */
-function buildReceiptText(data: PaymentReceiptData): string {
-  const { payment, loan } = data;
-  const out: string[] = [
-    center('ANIYAMAN'),
-    center('Agricultural micro-lending'),
-    center('PAYMENT RECEIPT'),
-    rule('='),
-    line('Receipt no.', payment.payment_no),
-    line('Status', PAYMENT_STATUS_LABELS[payment.status]),
-    line('Amount paid', formatPHP(payment.amount)),
-    rule(),
-    'BORROWER',
-    line('Name', data.borrowerName ?? '-'),
-    ...(data.borrowerEmail ? [line('Email', data.borrowerEmail)] : []),
-    ...(data.borrowerMobile ? [line('Mobile', data.borrowerMobile)] : []),
-    rule(),
-    'TRANSACTION',
-    line('Loan reference', loan?.loan_no ?? '-'),
-    line('Payment method', methodText(payment)),
-    line('Reference no.', payment.reference_number),
-    line('Date paid', formatDate(payment.paid_on)),
-    line('Recorded', formatDateTime(payment.created_at)),
-    ...(payment.verified_at ? [line('Verified', formatDateTime(payment.verified_at))] : []),
-  ];
-
-  if (payment.status === 'verified') {
-    out.push(rule(), 'ALLOCATION BREAKDOWN');
-    if (data.allocations.length === 0) {
-      out.push('No allocation details are available.');
-    } else {
-      out.push('Inst  Due date        Principal      Interest         Total');
-      for (const { allocation: a, schedule: s } of data.allocations) {
-        const inst = `#${s?.installment_no ?? '-'}`.padEnd(6);
-        const due = formatDate(s?.due_date).padEnd(13);
-        out.push(`${inst}${due}${formatPHP(a.principal_applied).padStart(12)}${formatPHP(a.interest_applied).padStart(14)}${formatPHP(a.amount_applied).padStart(14)}`);
-      }
-      out.push(line('Total applied', formatPHP(sumMoney(data.allocations.map(({ allocation }) => allocation.amount_applied)))));
-    }
-    if (loan) out.push(line('Loan balance now', formatPHP(remainingBalance(loan))));
-  }
-
-  const note = statusNote(payment);
-  if (note) out.push(rule(), ...wrap(note));
-  out.push(rule('='), `Generated ${formatDateTime(new Date().toISOString())} by AniYaman.`, rule('='), '');
-  return `\uFEFF${out.join('\r\n')}`;
+/** Short, human-checkable reference stamp derived from the receipt's own fields (a visual marker, not a security token). */
+export function receiptStamp(payment: Payment): string {
+  const source = `${payment.payment_no}|${payment.reference_number}|${payment.amount}|${payment.created_at}`;
+  let hash = 5381;
+  for (let i = 0; i < source.length; i += 1) hash = ((hash << 5) + hash + source.charCodeAt(i)) >>> 0;
+  return `ANY-${hash.toString(16).toUpperCase().padStart(8, '0')}`;
 }
 
-function wrap(text: string): string[] {
-  const words = text.split(/\s+/);
-  const lines: string[] = [];
-  let current = '';
-  for (const word of words) {
-    if ((current + ' ' + word).trim().length > WIDTH) {
-      lines.push(current);
-      current = word;
-    } else {
-      current = (current + ' ' + word).trim();
-    }
-  }
-  if (current) lines.push(current);
-  return lines;
+export function receiptTotals(data: PaymentReceiptData) {
+  return {
+    principal: sumMoney(data.allocations.map(({ allocation }) => allocation.principal_applied)),
+    interest: sumMoney(data.allocations.map(({ allocation }) => allocation.interest_applied)),
+    total: sumMoney(data.allocations.map(({ allocation }) => allocation.amount_applied)),
+  };
 }
 
-const esc = (value: string | number | null | undefined) =>
-  String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
-/** Self-contained, printable HTML receipt. `logoDataUrl` is inlined so the file works offline. */
-function buildReceiptHtml(data: PaymentReceiptData, logoDataUrl?: string | null): string {
-  const { payment, loan } = data;
-  const row = (label: string, value: string) => `<tr><th>${esc(label)}</th><td>${esc(value)}</td></tr>`;
-  const note = statusNote(payment);
-  const allocationRows = data.allocations
-    .map(({ allocation: a, schedule: s }) => `<tr><td>#${esc(s?.installment_no ?? '-')}</td><td>${esc(formatDate(s?.due_date))}</td><td class="n">${esc(formatPHP(a.principal_applied))}</td><td class="n">${esc(formatPHP(a.interest_applied))}</td><td class="n"><strong>${esc(formatPHP(a.amount_applied))}</strong></td></tr>`)
-    .join('');
-  const tone = payment.status === 'verified' ? '#165B26' : payment.status === 'pending' ? '#7A5A00' : '#B3261E';
-  return `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Receipt ${esc(payment.payment_no)} - AniYaman</title>
-<style>
-  :root{color-scheme:light}*{box-sizing:border-box}
-  body{margin:0;background:#FBF8F0;color:#14231A;font:14px/1.5 "Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
-  .sheet{width:calc(100% - 24px);max-width:680px;margin:12px auto;padding:clamp(16px,4vw,28px);background:#FFFEFB;border:1px solid #E8E2D6;border-radius:12px}
-  header{display:flex;flex-direction:column;align-items:center;gap:8px;border-bottom:2px solid #165B26;padding-bottom:16px;text-align:center}
-  header img{height:64px;width:auto;max-width:100%}h1{margin:0;font-size:18px;color:#165B26}.ref{color:#5B6B60;font-size:12px;word-break:break-all;text-align:center}
-  .amount{display:flex;justify-content:space-between;align-items:center;gap:12px;margin:20px 0 4px}.amount strong{font-size:30px;color:#165B26}
-  .badge{padding:2px 12px;border-radius:999px;font-size:12px;font-weight:700;color:${tone};border:1px solid ${tone}}
-  .provider-wordmark{display:inline-block;padding:2px 7px;border:1px solid #E8E2D6;border-radius:6px;background:#fff;font-size:12px}
-  h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:#5B6B60;margin:22px 0 6px}
-  table{width:100%;table-layout:fixed;border-collapse:collapse}th{text-align:left;font-weight:500;color:#5B6B60;width:38%}td,th{padding:6px 0;border-bottom:1px solid #E8E2D6;vertical-align:top;overflow-wrap:anywhere}
-  td.n,th.n{text-align:right}.alloc th{width:auto;font-size:12px}.note{margin-top:16px;padding:10px 12px;border-radius:8px;background:#FDF4DC;color:#7A5A00;font-size:12px}
-  .table-scroll{max-width:100%;overflow-x:auto}.alloc{min-width:520px;table-layout:auto}
-  footer{margin-top:24px;color:#5B6B60;font-size:11px}
-  @media print{body{background:#fff}.sheet{margin:0;border:0;max-width:none}}
-</style></head><body><main class="sheet">
-<header>${logoDataUrl ? `<img src="${logoDataUrl}" alt="AniYaman">` : '<h1>AniYaman</h1>'}<div class="ref">Agricultural micro-lending</div>
-<div><h1>Payment receipt</h1><div class="ref">${esc(payment.payment_no)}</div></div></header>
-<div class="amount"><strong>${esc(formatPHP(payment.amount))}</strong><span class="badge">${esc(PAYMENT_STATUS_LABELS[payment.status])}</span></div>
-<h2>Borrower</h2><table>${row('Name', data.borrowerName ?? '-')}${data.borrowerEmail ? row('Email', data.borrowerEmail) : ''}${data.borrowerMobile ? row('Mobile', data.borrowerMobile) : ''}</table>
-<h2>Transaction</h2><table>${row('Loan reference', loan?.loan_no ?? '-')}<tr><th>Payment method</th><td>${methodHtml(payment)}</td></tr>${row('Reference number', payment.reference_number)}${row('Date paid', formatDate(payment.paid_on))}${row('Recorded', formatDateTime(payment.created_at))}${payment.verified_at ? row('Verified', formatDateTime(payment.verified_at)) : ''}</table>
-${payment.status === 'verified' ? `<h2>Allocation breakdown</h2>${data.allocations.length === 0 ? '<p>No allocation details are available.</p>' : `<div class="table-scroll"><table class="alloc"><thead><tr><th>Installment</th><th>Due</th><th class="n">Principal</th><th class="n">Interest</th><th class="n">Total</th></tr></thead><tbody>${allocationRows}</tbody></table></div>`}${loan ? `<p style="text-align:right;margin:10px 0 0">Loan balance now: <strong>${esc(formatPHP(remainingBalance(loan)))}</strong></p>` : ''}` : ''}
-${note ? `<div class="note">${esc(note)}</div>` : ''}
-<footer>Generated ${esc(formatDateTime(new Date().toISOString()))} by AniYaman.</footer></main></body></html>`;
-}
-
-function downloadFile(filename: string, content: string, mime: string): void {
-  const url = URL.createObjectURL(new Blob([content], { type: mime }));
+function triggerDownload(filename: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  a.rel = 'noopener';
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
 
 async function logoAsDataUrl(): Promise<string | null> {
@@ -183,10 +80,177 @@ async function logoAsDataUrl(): Promise<string | null> {
   }
 }
 
-export function downloadReceiptText(data: PaymentReceiptData): void {
-  downloadFile(receiptFileName(data, 'txt'), buildReceiptText(data), 'text/plain;charset=utf-8');
+/* ---------- PNG: exact export of the on-screen e-receipt card ---------- */
+
+/** Renders the card element to a crisp PNG (3x) and downloads it immediately. */
+export async function downloadReceiptPng(node: HTMLElement, data: PaymentReceiptData): Promise<void> {
+  const { toBlob } = await import('html-to-image');
+  if (document.fonts?.ready) await document.fonts.ready.catch(() => undefined);
+  const options = { pixelRatio: 3, backgroundColor: '#FFFFFF', cacheBust: true } as const;
+  let blob: Blob | null = null;
+  try {
+    blob = await toBlob(node, options);
+  } catch {
+    // Cross-origin font stylesheets can block font embedding; retry without embedding them.
+    blob = await toBlob(node, { ...options, skipFonts: true });
+  }
+  if (!blob) throw new Error('The receipt image could not be created.');
+  triggerDownload(receiptFileName(data, 'png'), blob);
 }
 
-export async function downloadReceiptHtml(data: PaymentReceiptData): Promise<void> {
-  downloadFile(receiptFileName(data, 'html'), buildReceiptHtml(data, await logoAsDataUrl()), 'text/html;charset=utf-8');
+/* ---------- PDF: vector, printable official receipt ---------- */
+
+// jsPDF's built-in fonts cannot draw the peso sign, so the PDF writes amounts as "PHP 1,234.00".
+const pdfMoney = (value: Parameters<typeof formatPHP>[0]) => formatPHP(value).replace('₱', 'PHP ');
+
+export async function downloadReceiptPdf(data: PaymentReceiptData): Promise<void> {
+  const [{ jsPDF }, logo] = await Promise.all([import('jspdf'), logoAsDataUrl()]);
+  const { payment, loan } = data;
+  const doc = new jsPDF({ unit: 'pt', format: 'a4', compress: true });
+  const W = doc.internal.pageSize.getWidth();
+  const H = doc.internal.pageSize.getHeight();
+  const M = 48;
+  const innerW = W - M * 2;
+  const forest: [number, number, number] = [27, 77, 43];
+  const ink: [number, number, number] = [23, 37, 28];
+  const muted: [number, number, number] = [86, 102, 91];
+  const line: [number, number, number] = [225, 230, 219];
+  const statusColor: [number, number, number] = payment.status === 'verified' ? [22, 91, 38] : payment.status === 'pending' ? [122, 90, 0] : [179, 38, 30];
+  let y = 44;
+
+  const ensure = (needed: number) => {
+    if (y + needed > H - 70) {
+      doc.addPage();
+      y = 48;
+    }
+  };
+
+  // Header
+  doc.setFillColor(...forest);
+  doc.rect(0, 0, W, 8, 'F');
+  let drewLogo = false;
+  if (logo) {
+    try {
+      doc.addImage(logo, 'PNG', M, y, 87, 58);
+      drewLogo = true;
+    } catch {
+      /* logo is decorative; fall back to the wordmark */
+    }
+  }
+  if (!drewLogo) doc.setFont('helvetica', 'bold').setFontSize(22).setTextColor(...forest).text('AniYaman', M, y + 28);
+  doc.setFont('helvetica', 'bold').setFontSize(15).setTextColor(...ink).text('OFFICIAL PAYMENT RECEIPT', W - M, y + 22, { align: 'right' });
+  doc.setFont('helvetica', 'normal').setFontSize(10).setTextColor(...muted).text(payment.payment_no, W - M, y + 38, { align: 'right' });
+  doc.text('Agricultural micro-lending', W - M, y + 52, { align: 'right' });
+  y += 76;
+  doc.setDrawColor(...forest).setLineWidth(1.5).line(M, y, W - M, y);
+  y += 30;
+
+  // Amount + status
+  doc.setFont('helvetica', 'normal').setFontSize(10).setTextColor(...muted).text('AMOUNT PAID', M, y);
+  y += 28;
+  doc.setFont('helvetica', 'bold').setFontSize(30).setTextColor(...forest).text(pdfMoney(payment.amount), M, y);
+  const statusLabel = PAYMENT_STATUS_LABELS[payment.status].toUpperCase();
+  doc.setFontSize(9).setFont('helvetica', 'bold');
+  const pillW = doc.getTextWidth(statusLabel) + 24;
+  doc.setDrawColor(...statusColor).setLineWidth(1).roundedRect(W - M - pillW, y - 20, pillW, 22, 11, 11, 'S');
+  doc.setTextColor(...statusColor).text(statusLabel, W - M - pillW / 2, y - 5, { align: 'center' });
+  y += 26;
+
+  const section = (title: string) => {
+    ensure(40);
+    doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(...muted).text(title.toUpperCase(), M, y);
+    y += 8;
+    doc.setDrawColor(...line).setLineWidth(0.75).line(M, y, W - M, y);
+    y += 16;
+  };
+  const row = (k: string, v: string) => {
+    doc.setFont('helvetica', 'bold').setFontSize(10.5);
+    const lines = doc.splitTextToSize(v || '—', innerW * 0.6) as string[];
+    ensure(lines.length * 14 + 6);
+    doc.setFont('helvetica', 'normal').setTextColor(...muted).text(k, M, y);
+    doc.setFont('helvetica', 'bold').setTextColor(...ink).text(lines, W - M, y, { align: 'right' });
+    y += lines.length * 14 + 4;
+  };
+
+  section('Borrower');
+  row('Name', data.borrowerName ?? '—');
+  if (data.borrowerEmail) row('Email', data.borrowerEmail);
+  if (data.borrowerMobile) row('Mobile', data.borrowerMobile);
+  y += 10;
+
+  section('Transaction');
+  row('Loan number', loan?.loan_no ?? '—');
+  row('Payment method', receiptMethodText(payment).replace('·', '-'));
+  row('Reference number', payment.reference_number);
+  row('Date paid', formatDate(payment.paid_on));
+  row('Recorded', formatDateTime(payment.created_at));
+  if (payment.verified_at) row('Verified', formatDateTime(payment.verified_at));
+  y += 10;
+
+  if (payment.status === 'verified') {
+    section('Installment breakdown');
+    if (data.allocations.length === 0) {
+      row('Allocation', 'No allocation details available');
+    } else {
+      const cols = { inst: M, due: M + 70, principal: W - M - 190, interest: W - M - 95, total: W - M };
+      doc.setFont('helvetica', 'bold').setFontSize(9).setTextColor(...muted);
+      doc.text('Installment', cols.inst, y);
+      doc.text('Due', cols.due, y);
+      doc.text('Principal', cols.principal, y, { align: 'right' });
+      doc.text('Interest', cols.interest, y, { align: 'right' });
+      doc.text('Total', cols.total, y, { align: 'right' });
+      y += 16;
+      for (const { allocation: a, schedule: s } of data.allocations) {
+        ensure(20);
+        doc.setFont('helvetica', 'normal').setFontSize(10).setTextColor(...ink);
+        doc.text(`#${s?.installment_no ?? '-'}`, cols.inst, y);
+        doc.text(formatDate(s?.due_date), cols.due, y);
+        doc.text(pdfMoney(a.principal_applied), cols.principal, y, { align: 'right' });
+        doc.text(pdfMoney(a.interest_applied), cols.interest, y, { align: 'right' });
+        doc.setFont('helvetica', 'bold').text(pdfMoney(a.amount_applied), cols.total, y, { align: 'right' });
+        y += 18;
+      }
+      const totals = receiptTotals(data);
+      ensure(30);
+      doc.setDrawColor(...line).line(M, y - 8, W - M, y - 8);
+      doc.setFont('helvetica', 'bold').setFontSize(10).setTextColor(...forest);
+      doc.text('Total applied', cols.inst, y + 6);
+      doc.text(pdfMoney(totals.principal), cols.principal, y + 6, { align: 'right' });
+      doc.text(pdfMoney(totals.interest), cols.interest, y + 6, { align: 'right' });
+      doc.text(pdfMoney(totals.total), cols.total, y + 6, { align: 'right' });
+      y += 28;
+    }
+    if (loan) {
+      ensure(54);
+      doc.setFillColor(235, 241, 231).roundedRect(M, y, innerW, 38, 8, 8, 'F');
+      doc.setFont('helvetica', 'normal').setFontSize(10.5).setTextColor(...muted).text('Updated loan balance', M + 14, y + 24);
+      doc.setFont('helvetica', 'bold').setFontSize(14).setTextColor(...forest).text(pdfMoney(remainingBalance(loan)), W - M - 14, y + 25, { align: 'right' });
+      y += 54;
+    }
+  }
+
+  const note = receiptStatusNote(payment);
+  if (note) {
+    doc.setFont('helvetica', 'normal').setFontSize(10);
+    const lines = doc.splitTextToSize(note, innerW - 24) as string[];
+    ensure(lines.length * 13 + 30);
+    doc.setFillColor(250, 242, 219).roundedRect(M, y, innerW, lines.length * 13 + 16, 8, 8, 'F');
+    doc.setTextColor(111, 82, 0).text(lines, M + 12, y + 18);
+    y += lines.length * 13 + 30;
+  }
+
+  // Footer on every page
+  const stamp = receiptStamp(payment);
+  const generated = formatDateTime(new Date().toISOString());
+  const pages = doc.getNumberOfPages();
+  for (let p = 1; p <= pages; p += 1) {
+    doc.setPage(p);
+    doc.setDrawColor(...line).setLineWidth(0.75).line(M, H - 58, W - M, H - 58);
+    doc.setFont('helvetica', 'normal').setFontSize(8.5).setTextColor(...muted);
+    doc.text(`Generated ${generated} by AniYaman. This is a system-generated receipt.`, M, H - 42);
+    doc.text(`Reference stamp ${stamp}  |  ${payment.payment_no}`, M, H - 29);
+    doc.text(`Page ${p} of ${pages}`, W - M, H - 29, { align: 'right' });
+  }
+
+  triggerDownload(receiptFileName(data, 'pdf'), doc.output('blob'));
 }

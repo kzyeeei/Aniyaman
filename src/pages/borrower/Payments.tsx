@@ -71,7 +71,7 @@ function PaymentDetails({ payment, onReceipt }: { payment: Payment; onReceipt: (
           onClick={() => onReceipt(allocQ.data ?? [])}
           className="inline-flex min-h-11 items-center gap-1.5 font-semibold text-forest hover:underline disabled:cursor-not-allowed disabled:opacity-60"
         >
-          <Icon name="download" className="h-4 w-4" />{allocQ.loading ? 'Loading receipt details…' : 'View / download receipt'}
+          <Icon name="file" className="h-4 w-4" />{allocQ.loading ? 'Loading receipt details…' : 'View e-receipt'}
         </button>
         {allocQ.error && (
           <Button variant="ghost" className="!px-2 text-sm" onClick={allocQ.reload}>

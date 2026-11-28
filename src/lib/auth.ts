@@ -77,11 +77,18 @@ function parseRetryAfter(message: string): number | null {
   return match ? Math.min(Number(match[1]), 3600) : null;
 }
 
+const errorText = (e: ErrorLike) => `${e.code ?? ''} ${e.message ?? ''}`;
+
+/** Supabase's shared mailer caps emails per hour project-wide; this is the code for that cap. */
+const isEmailQuota = (e: ErrorLike) => /over_email_send_rate_limit|email rate limit exceeded/i.test(errorText(e));
+
 const isRateLimited = (e: ErrorLike) =>
-  e.status === 429 || /rate.?limit|too many requests|\b429\b|for security purposes/i.test(`${e.code ?? ''} ${e.message ?? ''}`);
+  e.status === 429 || /rate.?limit|too many requests|\b429\b|for security purposes/i.test(errorText(e));
 
 const isSendFailure = (e: ErrorLike) =>
-  /error sending|smtp|unexpected_failure|failed to send/i.test(`${e.code ?? ''} ${e.message ?? ''}`);
+  /error sending|smtp|unexpected_failure|failed to send|\b5\d\d\b/i.test(errorText(e)) || (typeof e.status === 'number' && e.status >= 500);
+
+const isOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 
 /**
  * Asks Supabase to email a 6-digit recovery code (Reset Password template with {{ .Token }}).
@@ -90,6 +97,7 @@ const isSendFailure = (e: ErrorLike) =>
  */
 export async function requestPasswordRecoveryCode(email: string): Promise<RecoveryRequestResult> {
   const normalized = email.trim().toLowerCase();
+  if (isOffline()) return { status: 'error', message: 'You appear to be offline. Connect to the internet, then request the code again.' };
   try {
     const { error } = await supabase.auth.resetPasswordForEmail(normalized, {
       // Only used if the user taps the link in the email instead of typing the code.
@@ -108,6 +116,14 @@ export async function requestPasswordRecoveryCode(email: string): Promise<Recove
 function mapRequestError(error: unknown, email: string): RecoveryRequestResult {
   const e = asErrorLike(error);
   const message = e.message ?? '';
+  if (isEmailQuota(e)) {
+    // The built-in Supabase mailer allows only a few emails per hour for the whole project.
+    console.warn('[auth] Recovery email blocked by the Supabase email quota. Configure Custom SMTP (see supabase/templates/README.md).', e);
+    return {
+      status: 'error',
+      message: 'Our email service has reached its hourly sending limit, so your code could not be sent. Please try again in about an hour, or contact AniYaman support.',
+    };
+  }
   if (isRateLimited(e)) {
     const wait = parseRetryAfter(message);
     if (wait !== null) {
@@ -117,14 +133,21 @@ function mapRequestError(error: unknown, email: string): RecoveryRequestResult {
     }
     return {
       status: 'error',
-      message: 'We have sent a lot of reset emails recently. Please wait a while before trying again, or contact AniYaman support.',
+      message: 'Too many reset requests were made recently. Please wait a few minutes before trying again, or contact AniYaman support.',
     };
   }
   if (isSendFailure(e)) {
-    return { status: 'error', message: 'We could not send the email right now. Please try again in a few minutes.' };
+    console.warn('[auth] Recovery email could not be sent. Check Supabase → Authentication → Emails → SMTP Settings and Logs → Auth.', e);
+    return {
+      status: 'error',
+      message: 'We could not deliver the email right now. Check that the address is correct and try again in a few minutes. If this keeps happening, contact AniYaman support.',
+    };
   }
   if (/user not found|email not found|not registered|no user/i.test(message)) {
     return { status: 'sent' }; // never reveal whether an address is registered
+  }
+  if (/failed to fetch|network|load failed/i.test(message)) {
+    return { status: 'error', message: 'We could not reach the server. Check your connection and try again.' };
   }
   return { status: 'error', message: getErrorMessage(error) };
 }
@@ -133,10 +156,13 @@ function mapRequestError(error: unknown, email: string): RecoveryRequestResult {
 
 /** Returns null on success (a recovery session now exists) or a user-facing message. */
 export async function verifyRecoveryCode(email: string, code: string): Promise<string | null> {
+  const token = code.replace(/\s+/g, '');
+  if (token.length !== RECOVERY_CODE_LENGTH || !/^[0-9]+$/.test(token)) return `Enter the ${RECOVERY_CODE_LENGTH}-digit code from your email (numbers only).`;
+  if (isOffline()) return 'You appear to be offline. Connect to the internet, then verify the code again.';
   try {
     const { error } = await supabase.auth.verifyOtp({
       email: email.trim().toLowerCase(),
-      token: code.trim(),
+      token,
       type: 'recovery',
     });
     if (!error) {
@@ -145,8 +171,9 @@ export async function verifyRecoveryCode(email: string, code: string): Promise<s
     }
     const e = asErrorLike(error);
     if (isRateLimited(e)) return 'Too many attempts. Please wait a minute, then try again.';
-    if (/expired|invalid|otp|token/i.test(`${e.code ?? ''} ${e.message ?? ''}`)) {
-      return 'That code is incorrect or has expired. Use the newest email we sent, or request a new code.';
+    if (/otp_expired|expired/i.test(errorText(e))) return 'That code has expired. Tap Resend code and use the newest email.';
+    if (/invalid|otp|token/i.test(errorText(e))) {
+      return 'That code is incorrect or was replaced by a newer one. Use the latest email we sent, or request a new code.';
     }
     return getErrorMessage(error);
   } catch (error) {
