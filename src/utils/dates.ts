@@ -45,6 +45,22 @@ export function formatDateTime(timestamp: string | null | undefined, fallback = 
   return Number.isNaN(d.getTime()) ? fallback : dateTimeFormatter.format(d);
 }
 
+/** "Just now", "5 min ago", "3 h ago", "Yesterday", or the full date for anything older. */
+export function formatRelativeTime(timestamp: string | null | undefined, now: number = Date.now(), fallback = '—'): string {
+  if (!timestamp) return fallback;
+  const then = new Date(timestamp).getTime();
+  if (Number.isNaN(then)) return fallback;
+  const minutes = Math.floor((now - then) / 60_000);
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return `${days} days ago`;
+  return formatDateTime(timestamp, fallback);
+}
+
 /** "Due today", "Due in 5 days", "3 days overdue". */
 export function describeDue(date: string | null | undefined): string {
   if (!date) return 'No upcoming due date';

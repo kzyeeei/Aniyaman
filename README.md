@@ -31,6 +31,27 @@ Dashboard setup (Supabase → your project):
 
 `vercel.json` rewrites every path to `/index.html` so refreshing `/reset-password` or `/forgot-password` works in production. The dev server is pinned to `http://127.0.0.1:5173` (`vite.config.ts`, `strictPort`) so it always matches the Redirect URL allow-list.
 
+### If the Gmail code never arrives
+
+Work through these in order (the app gives the same neutral message whether or not the address is registered, so the cause is almost always on the Supabase side):
+
+1. **Authentication → Logs** (Auth logs): look for `Error sending recovery email` (SMTP problem), `over_email_send_rate_limit` (hourly cap) or a 200 with no mail (address not registered, or the mailer is restricted to team members).
+2. **Custom SMTP not set** is the usual cause. Authentication → SMTP Settings → enable custom SMTP. For Gmail: host `smtp.gmail.com`, port `465`, username = the Gmail address, password = a Google **App Password** (needs 2-Step Verification), sender email = the same address. Gmail caps daily sending, so use Resend/Brevo/Postmark with a verified domain for production.
+3. **Template**: the code only appears if **Email Templates → Reset Password** contains `{{ .Token }}` (not the Magic Link template, and `{{ .TokenHash }}` is not needed).
+4. **Account**: the address must belong to an existing user (Authentication → Users). Check Spam and Promotions.
+5. Wait for the resend timer; Supabase allows one reset email per address per ~60 seconds.
+
+## Notifications (staff and borrower bell)
+
+Notifications are created by `SECURITY DEFINER` database triggers, never by the browser, and delivered with Supabase Realtime (plus a 60 s refresh, or 15 s if the live channel drops).
+
+| Event | Trigger | Recipients | Opens |
+| --- | --- | --- | --- |
+| Application submitted | `loan_applications_notify_staff` (+ `_insert`) | active `credit_officer` and `admin` | `/staff?tab=credit&applicationId=…` |
+| Loan product created or re-activated | `loan_products_notify_borrowers` (+ `_reopened`) | active `borrower`s | `/app/products?product=…` |
+
+Apply in the Supabase SQL Editor, in this order, running each file on its own: `20261204000000_notification_enum_loan_product_update.sql`, then `20261204000001_notification_pipeline_repair.sql`. Verify with `supabase/diagnostics/notifications_check.sql`.
+
 ## Scripts
 
 | Command | What it does |

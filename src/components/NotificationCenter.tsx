@@ -10,7 +10,7 @@ import { supabase } from '../lib/supabase';
 import { NOTIFICATIONS_REFRESH_EVENT } from '../lib/notifications';
 import { NOTIFICATION_TYPE_LABELS, type Notification as NotificationRow } from '../types/domain';
 import { isStaffRole } from '../types/roles';
-import { formatDateTime } from '../utils/dates';
+import { formatDateTime, formatRelativeTime } from '../utils/dates';
 import { getErrorMessage, unwrap } from '../utils/errors';
 
 type Filter = 'all' | 'unread';
@@ -99,6 +99,13 @@ export default function NotificationCenter() {
   useEffect(() => {
     reloadRef.current = query.reload;
   }, [query.reload]);
+  // Several rows can arrive at once (one per staff member / borrower): coalesce them into one refresh.
+  const debounceRef = useRef<number | undefined>(undefined);
+  const scheduleReload = () => {
+    window.clearTimeout(debounceRef.current);
+    debounceRef.current = window.setTimeout(() => reloadRef.current(), 250);
+  };
+  useEffect(() => () => window.clearTimeout(debounceRef.current), []);
 
   useEscape(open, () => setOpen(false));
   useEffect(() => {
@@ -141,7 +148,7 @@ export default function NotificationCenter() {
           table: 'notifications',
           filter: `user_id=eq.${notificationUserId}`,
         },
-        () => reloadRef.current(),
+        () => scheduleReload(),
       )
       .subscribe((status, subscriptionError) => {
         if (status === 'SUBSCRIBED') {
@@ -157,12 +164,22 @@ export default function NotificationCenter() {
     return () => {
       void supabase.removeChannel(channel);
     };
-  }, [notificationUserId]);
+  }, [notificationUserId]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // If the live channel is down, poll every 15 s instead of waiting for the 60 s refresh.
+  useEffect(() => {
+    if (!realtimeError) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible' && navigator.onLine) reloadRef.current();
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [realtimeError]);
+
+  const initialLoading = query.loading && !query.data;
   const visible = query.data?.items ?? [];
   const unreadCount = query.data?.unreadCount ?? 0;
   const totalCount = query.data?.totalCount ?? 0;
-  const bellLabel = query.loading && !query.data
+  const bellLabel = initialLoading
     ? 'Notifications, unread count loading'
     : query.error && !query.data
       ? 'Notifications, unread count unavailable'
@@ -212,7 +229,11 @@ export default function NotificationCenter() {
   }
 
   async function openNotification(notification: NotificationRow) {
-    if (!(await markRead(notification))) return;
+    const marked = await markRead(notification);
+    if (!marked) {
+      // Marking read is best-effort: still take the user where the notification points.
+      setError(null);
+    }
     setOpen(false);
     navigate(notificationPath(notification, staff));
   }
@@ -250,16 +271,16 @@ export default function NotificationCenter() {
           aria-label="Notifications"
           className="fixed inset-x-3 top-[calc(env(safe-area-inset-top)+4rem)] z-50 flex max-h-[calc(100dvh-env(safe-area-inset-top)-5rem)] flex-col overflow-hidden rounded-xl border border-line bg-surface shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-[min(75vh,42rem)] sm:w-[min(24rem,calc(100vw-2rem))]"
         >
-          <header className="flex items-start justify-between gap-3 border-b border-line px-4 py-3">
-            <div>
+          <header className="flex items-center justify-between gap-2 border-b border-line px-4 py-2">
+            <div className="min-w-0">
               <h2 className="text-base font-semibold text-forest">Notifications</h2>
-              <p className="text-xs text-ink-muted">{unreadCount} unread</p>
+              <p className="text-xs text-ink-muted" aria-live="polite">{unreadCount === 0 ? 'All caught up' : `${unreadCount} unread`}</p>
             </div>
             <div className="flex items-center gap-1">
-              <Button variant="ghost" className="!px-2 text-xs" loading={busyId === 'all'} disabled={unreadCount === 0 || busyId !== null} onClick={() => void markAllRead()}>
+              <Button variant="ghost" className="!min-h-11 !px-3 text-xs" loading={busyId === 'all'} disabled={unreadCount === 0 || busyId !== null} onClick={() => void markAllRead()}>
                 Mark all read
               </Button>
-              <Button variant="ghost" className="!px-2" aria-label="Close notifications" onClick={() => setOpen(false)}>
+              <Button variant="ghost" className="!min-h-11 !min-w-11 !px-2" aria-label="Close notifications" onClick={() => setOpen(false)}>
                 <Icon name="x" className="h-4 w-4" />
               </Button>
             </div>
@@ -280,7 +301,7 @@ export default function NotificationCenter() {
                   filter === value ? 'border-forest bg-forest text-white' : 'border-line bg-surface text-ink hover:bg-canvas',
                 )}
               >
-                {value === 'all' ? 'All' : 'Unread'}
+                {value === 'all' ? 'All' : unreadCount > 0 ? `Unread (${unreadCount > 99 ? '99+' : unreadCount})` : 'Unread'}
               </button>
             ))}
           </div>
@@ -298,8 +319,8 @@ export default function NotificationCenter() {
               {realtimeError} Notifications will refresh when you reopen the app or reconnect.
             </Alert>
           )}
-          <div className="min-h-0 flex-1 overflow-y-auto p-3">
-            {query.loading ? (
+          <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-3">
+            {initialLoading ? (
               <div role="status" className="space-y-2 py-1"><span className="sr-only">Loading notifications…</span>{[0, 1, 2].map((i) => <div key={i} className="h-16 animate-pulse rounded-lg bg-line/70 motion-reduce:animate-none" />)}</div>
             ) : query.error && !query.data ? (
               <ErrorState compact title="Could not load notifications" message={query.error} onRetry={query.reload} />
@@ -314,36 +335,40 @@ export default function NotificationCenter() {
                 {visible.map((notification) => (
                   <li
                     key={notification.id}
-                    className={cx('rounded-lg border p-3 transition', notification.is_read ? 'border-line bg-surface' : 'border-forest/20 bg-forest-soft/70')}
+                    className={cx('min-w-0 rounded-xl border transition', notification.is_read ? 'border-line bg-surface' : 'border-forest/25 bg-forest-soft/70')}
                   >
-                    <div className="flex items-start gap-2">
-                      <button
-                        type="button"
-                        onClick={() => void openNotification(notification)}
-                        disabled={busyId !== null}
-                        className="min-w-0 flex-1 text-left"
-                      >
-                        <span className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-semibold text-ink">{notification.title}</span>
+                    <button
+                      type="button"
+                      onClick={() => void openNotification(notification)}
+                      disabled={busyId !== null}
+                      className="block min-h-11 w-full min-w-0 rounded-xl p-3 text-left"
+                    >
+                      <span className="flex items-start justify-between gap-2">
+                        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                          {!notification.is_read && <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-crop" />}
+                          <span className="min-w-0 break-words text-sm font-semibold text-ink">{notification.title}</span>
                           {!notification.is_read && <Badge tone="green">New</Badge>}
                         </span>
-                        <span className="mt-1 block break-words text-sm text-ink">{notification.message}</span>
-                        <span className="mt-2 block text-xs text-ink-muted">
-                          {NOTIFICATION_TYPE_LABELS[notification.type]} · {formatDateTime(notification.created_at)}
-                        </span>
-                      </button>
-                      {!notification.is_read && (
+                        <time dateTime={notification.created_at} title={formatDateTime(notification.created_at)} className="shrink-0 pt-0.5 text-xs text-ink-muted">
+                          {formatRelativeTime(notification.created_at)}
+                        </time>
+                      </span>
+                      <span className="mt-1 block break-words text-sm text-ink">{notification.message}</span>
+                      <span className="mt-1.5 block text-xs text-ink-muted">{NOTIFICATION_TYPE_LABELS[notification.type]}</span>
+                    </button>
+                    {!notification.is_read && (
+                      <div className="flex justify-end border-t border-forest/10 px-2 py-1">
                         <Button
                           variant="ghost"
-                          className="!px-2 text-xs"
+                          className="!min-h-11 !px-3 text-xs"
                           loading={busyId === notification.id}
                           disabled={busyId !== null}
                           onClick={() => void markRead(notification)}
                         >
                           Mark read
                         </Button>
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </li>
                 ))}
               </ul>
