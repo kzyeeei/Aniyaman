@@ -20,32 +20,6 @@ import { PROOF_FILE_RULES, collectErrors, fileAccept, hasErrors, validateFile, v
 type Key = 'loanId' | 'amount' | 'channel' | 'provider' | 'reference' | 'paidOn' | 'proof' | 'pin';
 const OTHER = '__other__';
 
-async function copyToClipboard(value: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(value);
-      return true;
-    }
-  } catch {
-    // Continue to the document-copy fallback when clipboard permissions are unavailable.
-  }
-
-  const textarea = document.createElement('textarea');
-  textarea.value = value;
-  textarea.setAttribute('readonly', '');
-  textarea.style.position = 'fixed';
-  textarea.style.opacity = '0';
-  try {
-    document.body.appendChild(textarea);
-    textarea.select();
-    return document.execCommand('copy');
-  } catch {
-    return false;
-  } finally {
-    textarea.remove();
-  }
-}
-
 /** Turns Supabase/RPC rejections into messages that tell the borrower what to fix. */
 function describePaymentRejection(err: unknown): { message: string; field?: Key } {
   if (isDuplicateError(err)) {
@@ -97,7 +71,6 @@ export default function PaymentNew() {
   const [selectedPaymentOption, setSelectedPaymentOption] = useState<PaymentAmountOption | null>(initialAmountOption);
   const [channel, setChannel] = useState<PaymentChannel | ''>('');
   const [provider, setProvider] = useState('');
-  const [qrImageUnavailable, setQrImageUnavailable] = useState(false);
   const [otherProvider, setOtherProvider] = useState('');
   const [reference, setReference] = useState('');
   const [paidOn, setPaidOn] = useState(phToday());
@@ -106,7 +79,6 @@ export default function PaymentNew() {
   const [pinPromptOpen, setPinPromptOpen] = useState(false);
   const [pinErrorRevision, setPinErrorRevision] = useState(0);
   const [fileKey, setFileKey] = useState(0);
-  const [copyState, setCopyState] = useState<'copied' | 'failed' | null>(null);
   const [errors, setErrors] = useState<FieldErrors<Key>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -132,36 +104,6 @@ export default function PaymentNew() {
     ? PAYMENT_AMOUNT_OPTIONS.map((option) => ({ ...option, amount: quickAmounts[option.id] }))
     : [];
   const providerName = provider === OTHER ? otherProvider.trim() : provider;
-  const qrPhImageUrl = import.meta.env.VITE_QRPH_QR_IMAGE_URL?.trim() || null;
-  const receivingDetails: {
-    bankName?: string;
-    accountName: string;
-    accountNumber: string;
-    accountNameLabel: string;
-    accountNumberLabel: string;
-  } | null = channel === 'online_banking'
-    ? {
-        bankName: import.meta.env.VITE_PAYMENT_BANK_NAME?.trim() || '',
-        accountName: import.meta.env.VITE_PAYMENT_BANK_ACCOUNT_NAME?.trim() || '',
-        accountNumber: import.meta.env.VITE_PAYMENT_BANK_ACCOUNT_NUMBER?.trim() || '',
-        accountNameLabel: 'Account name',
-        accountNumberLabel: 'Account number',
-      }
-    : channel === 'e_wallet' && providerName === 'GCash'
-      ? {
-          accountName: import.meta.env.VITE_GCASH_ACCOUNT_NAME?.trim() || '',
-          accountNumber: import.meta.env.VITE_GCASH_ACCOUNT_NUMBER?.trim() || '',
-          accountNameLabel: 'GCash recipient',
-          accountNumberLabel: 'GCash mobile number',
-        }
-      : channel === 'e_wallet' && providerName === 'Maya'
-        ? {
-            accountName: import.meta.env.VITE_MAYA_ACCOUNT_NAME?.trim() || '',
-            accountNumber: import.meta.env.VITE_MAYA_ACCOUNT_NUMBER?.trim() || '',
-            accountNameLabel: 'Maya recipient',
-            accountNumberLabel: 'Maya mobile number',
-          }
-        : null;
 
   const scheduleQ = useQuery(async () => {
     if (!selectedId) return [];
@@ -425,7 +367,6 @@ export default function PaymentNew() {
                 setChannel(c);
                 setProvider('');
                 setOtherProvider('');
-                setCopyState(null);
               }}
               error={errors.channel}
             />
@@ -436,7 +377,6 @@ export default function PaymentNew() {
               onChange={(value) => {
                 setProvider(value);
                 setOtherProvider('');
-                setCopyState(null);
               }}
               error={errors.provider}
             />
@@ -444,82 +384,6 @@ export default function PaymentNew() {
               <Field label="Name of provider" htmlFor="otherProvider" className="sm:col-span-2" required>
                 <TextInput id="otherProvider" value={otherProvider} onChange={(e) => setOtherProvider(e.target.value)} maxLength={60} />
               </Field>
-            )}
-            {channel && provider && (
-              <div className="terrace-light sm:col-span-2 min-w-0 rounded-xl border border-line bg-paper p-4">
-                <h3 className="text-sm font-semibold text-forest">Payment Guide</h3>
-                <p className="mt-1 text-sm font-medium text-ink">
-                  {channel === 'online_banking'
-                    ? `Pay by ${providerName === OTHER ? otherProvider.trim() || 'online banking' : providerName}`
-                    : channel === 'e_wallet'
-                      ? providerName === 'QRPh' ? 'Pay with QRPh' : `Pay with ${providerName === OTHER ? otherProvider.trim() || 'your selected wallet' : providerName}`
-                      : `Pay at ${providerName === OTHER ? otherProvider.trim() || 'a payment center' : providerName}`}
-                </p>
-                <p className="mt-1 text-sm text-ink-muted">
-                  Send the payment first using the official recipient details below. Confirm the recipient and amount in your bank, wallet, or payment-center flow before completing payment.
-                </p>
-
-                {(channel === 'online_banking' || (channel === 'e_wallet' && (providerName === 'GCash' || providerName === 'Maya'))) && (
-                  receivingDetails?.accountNumber ? (
-                    <dl className="mt-3 grid min-w-0 gap-2 rounded-lg border border-line bg-surface p-3 text-sm sm:grid-cols-2">
-                      {receivingDetails.bankName && <div className="min-w-0"><dt className="text-xs text-ink-muted">Receiving bank</dt><dd className="break-words font-medium text-ink">{receivingDetails.bankName}</dd></div>}
-                      {receivingDetails.accountName && <div className="min-w-0"><dt className="text-xs text-ink-muted">{receivingDetails.accountNameLabel}</dt><dd className="break-words font-medium text-ink">{receivingDetails.accountName}</dd></div>}
-                      <div className="min-w-0 sm:col-span-2">
-                        <dt className="text-xs text-ink-muted">{receivingDetails.accountNumberLabel}</dt>
-                        <dd className="mt-1 flex min-w-0 flex-wrap items-center gap-2">
-                          <span className="min-w-0 break-all font-mono font-semibold tabular-nums text-ink">{receivingDetails.accountNumber}</span>
-                          <Button type="button" variant="secondary" className="!px-3 !py-1 text-xs" onClick={() => void copyToClipboard(receivingDetails.accountNumber).then((copied) => setCopyState(copied ? 'copied' : 'failed'))}>
-                            {copyState === 'copied' ? 'Copied' : 'Copy account number'}
-                          </Button>
-                        </dd>
-                      </div>
-                    </dl>
-                  ) : (
-                    <p className="mt-3 rounded-lg bg-gold-soft px-3 py-2 text-sm text-gold-ink" role="status">
-                      AniYaman {channel === 'online_banking' ? 'receiving-bank' : `${providerName} receiving`} details are not configured here. Contact your branch for official account details before sending money.
-                    </p>
-                  )
-                )}
-
-                {channel === 'e_wallet' && providerName === 'QRPh' && (
-                  qrImageUnavailable || !qrPhImageUrl ? (
-                    <p className="mt-3 rounded-lg bg-gold-soft px-3 py-2 text-sm text-gold-ink" role="status">
-                      {qrImageUnavailable
-                        ? 'The configured QR image could not be loaded. Ask your branch for the official QRPh code before paying.'
-                        : 'No merchant QR is configured here. Ask your branch for the official QRPh code before paying.'}
-                    </p>
-                  ) : (
-                    <img
-                      src={qrPhImageUrl}
-                      alt="Official AniYaman QRPh payment code"
-                      referrerPolicy="no-referrer"
-                      onError={() => setQrImageUnavailable(true)}
-                      className="mx-auto mt-3 max-h-72 w-auto max-w-full rounded-lg border border-line bg-white p-2"
-                    />
-                  )
-                )}
-
-                {channel === 'e_wallet' && providerName !== 'GCash' && providerName !== 'Maya' && providerName !== 'QRPh' && (
-                  <p className="mt-3 rounded-lg bg-gold-soft px-3 py-2 text-sm text-gold-ink" role="status">
-                    Confirm the official recipient details with your branch before sending money through {providerName === OTHER ? otherProvider.trim() || 'this wallet' : providerName}.
-                  </p>
-                )}
-
-                {channel === 'payment_center' && (
-                  <p className="mt-3 rounded-lg bg-gold-soft px-3 py-2 text-sm text-gold-ink">
-                    Use an authorized center and confirm its current payment instructions and any fees with your branch before paying.
-                  </p>
-                )}
-
-                {copyState && (
-                  <p className="mt-2 text-xs text-ink-muted" role="status" aria-live="polite">
-                    {copyState === 'copied' ? 'Account number copied.' : 'Copy was blocked. You can select and copy the account number manually.'}
-                  </p>
-                )}
-                <p className="mt-3 border-t border-line pt-3 text-sm text-ink-muted">
-                  After paying, enter the exact reference number shown on your confirmation and attach clear proof of payment below. Staff will verify the receipt before the payment is applied.
-                </p>
-              </div>
             )}
             <Field label="Reference number" htmlFor="reference" error={errors.reference} hint="Found on your receipt or confirmation message." required>
               <TextInput id="reference" value={reference} onChange={(e) => setReference(e.target.value)} maxLength={64} invalid={!!errors.reference} />

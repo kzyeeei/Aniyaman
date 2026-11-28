@@ -89,18 +89,16 @@ export const ReceiptCard = forwardRef<HTMLDivElement, { data: PaymentReceiptData
         boxShadow: '0 10px 30px -18px rgba(27,77,43,0.45)',
       }}
     >
-      {/* Brand header */}
-      <div style={{ background: `linear-gradient(160deg, ${C.forest} 0%, ${C.forestDark} 100%)`, padding: '18px 20px 54px', color: C.white }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-          <span style={{ display: 'inline-flex', background: C.white, borderRadius: 10, padding: '4px 8px' }}>
-            <img src="/logo-mark.png" alt="AniYaman" width={458} height={307} decoding="async" style={{ height: 34, width: 'auto', display: 'block' }} />
-          </span>
-          <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.1em', textTransform: 'uppercase', opacity: 0.9, textAlign: 'right' }}>E-Receipt</span>
-        </div>
+      {/* Brand header: logo centered on a white badge so it stays crisp and visible against the green */}
+      <div style={{ background: `linear-gradient(160deg, ${C.forest} 0%, ${C.forestDark} 100%)`, padding: '20px 20px 56px', color: C.white, textAlign: 'center' }}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', background: C.white, borderRadius: 14, padding: '8px 16px', boxShadow: '0 4px 14px -6px rgba(0,0,0,0.45)' }}>
+          <img src="/logo-mark.png" alt="AniYaman" width={458} height={307} decoding="async" style={{ height: 48, width: 'auto', maxWidth: '100%', display: 'block', objectFit: 'contain' }} />
+        </span>
+        <p style={{ margin: '10px 0 0', fontSize: 11, fontWeight: 700, letterSpacing: '0.12em', textTransform: 'uppercase', opacity: 0.9 }}>E-Receipt</p>
       </div>
 
       {/* Overlapping summary */}
-      <div style={{ margin: '-38px 14px 0', position: 'relative', background: C.white, border: `1px solid ${C.line}`, borderRadius: 16, padding: '18px 16px', textAlign: 'center', boxShadow: '0 6px 18px -12px rgba(23,37,28,0.35)' }}>
+      <div style={{ margin: '-40px 14px 0', position: 'relative', background: C.white, border: `1px solid ${C.line}`, borderRadius: 16, padding: '18px 16px', textAlign: 'center', boxShadow: '0 6px 18px -12px rgba(23,37,28,0.35)' }}>
         <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 36, height: 36, borderRadius: 999, background: status.bg }}>
           {verified ? <CheckIcon color={status.fg} /> : <ClockIcon color={status.fg} />}
         </span>

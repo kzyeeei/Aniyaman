@@ -125,23 +125,33 @@ export async function downloadReceiptPdf(data: PaymentReceiptData): Promise<void
     }
   };
 
-  // Header
+  // Header: dark green band with the logo centered on a white badge so it never blends into the green
+  const BAND_H = 112;
+  const BADGE_W = 132;
+  const BADGE_H = 80;
+  const badgeX = (W - BADGE_W) / 2;
+  const badgeY = (BAND_H - BADGE_H) / 2;
   doc.setFillColor(...forest);
-  doc.rect(0, 0, W, 8, 'F');
+  doc.rect(0, 0, W, BAND_H, 'F');
+  doc.setFillColor(255, 255, 255);
+  doc.roundedRect(badgeX, badgeY, BADGE_W, BADGE_H, 14, 14, 'F');
   let drewLogo = false;
   if (logo) {
     try {
-      doc.addImage(logo, 'PNG', M, y, 87, 58);
+      // Logo is 458x307: fit inside the badge with padding, preserving aspect ratio.
+      const logoH = 56;
+      const logoW = (458 / 307) * logoH;
+      doc.addImage(logo, 'PNG', (W - logoW) / 2, badgeY + (BADGE_H - logoH) / 2, logoW, logoH);
       drewLogo = true;
     } catch {
       /* logo is decorative; fall back to the wordmark */
     }
   }
-  if (!drewLogo) doc.setFont('helvetica', 'bold').setFontSize(22).setTextColor(...forest).text('AniYaman', M, y + 28);
-  doc.setFont('helvetica', 'bold').setFontSize(15).setTextColor(...ink).text('OFFICIAL PAYMENT RECEIPT', W - M, y + 22, { align: 'right' });
-  doc.setFont('helvetica', 'normal').setFontSize(10).setTextColor(...muted).text(payment.payment_no, W - M, y + 38, { align: 'right' });
-  doc.text('Agricultural micro-lending', W - M, y + 52, { align: 'right' });
-  y += 76;
+  if (!drewLogo) doc.setFont('helvetica', 'bold').setFontSize(22).setTextColor(...forest).text('AniYaman', W / 2, badgeY + BADGE_H / 2 + 8, { align: 'center' });
+  y = BAND_H + 30;
+  doc.setFont('helvetica', 'bold').setFontSize(15).setTextColor(...ink).text('OFFICIAL PAYMENT RECEIPT', W / 2, y, { align: 'center' });
+  doc.setFont('helvetica', 'normal').setFontSize(10).setTextColor(...muted).text(`${payment.payment_no}  |  Agricultural micro-lending`, W / 2, y + 17, { align: 'center' });
+  y += 36;
   doc.setDrawColor(...forest).setLineWidth(1.5).line(M, y, W - M, y);
   y += 30;
 
