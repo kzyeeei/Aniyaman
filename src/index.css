@@ -175,19 +175,61 @@ main > * { animation: page-rise .32s var(--ease-out-soft) backwards; }
 .modal-overlay { animation: fade-in .2s ease-out backwards; }
 .modal-panel { animation: pop-in .3s var(--ease-out-soft) backwards; }
 
-/* ---------- Splash ---------- */
-@keyframes splash-sweep { 0% { transform: translateX(-110%); } 100% { transform: translateX(260%); } }
-@keyframes splash-float { 0%, 100% { transform: translateY(0) rotate(var(--r, 0deg)); opacity: .55; } 50% { transform: translateY(-14px) rotate(calc(var(--r, 0deg) + 8deg)); opacity: .95; } }
-@keyframes splash-ring { to { transform: rotate(360deg); } }
-@keyframes splash-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.splash-progress { animation: splash-progress var(--splash-ms, 3000ms) cubic-bezier(.4, 0, .2, 1) both; }
+/* ---------- Splash ----------
+   Only `transform` and `opacity` are animated (compositor-only, no layout/paint).
+   Tweak the look from these variables:
+     --splash-enter-ms      entrance duration of each element
+     --splash-float-px      how far the logo floats up
+     --splash-float-ms      time for one full float cycle (bigger = calmer)
+     --splash-ring-ms       time for one halo ring to expand and fade                  */
+.splash-scene {
+  --splash-enter-ms: 800ms;
+  --splash-float-px: 12px;
+  --splash-float-ms: 5000ms;
+  --splash-ring-ms: 3200ms;
+}
+
+@keyframes splash-rise { from { opacity: 0; transform: translate3d(0, 22px, 0); } to { opacity: 1; transform: none; } }
+@keyframes splash-pop {
+  0% { opacity: 0; transform: translate3d(0, 28px, 0) scale(.82); }
+  60% { opacity: 1; }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes splash-bar { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes splash-float { 0%, 100% { transform: translate3d(0, 0, 0); } 50% { transform: translate3d(0, calc(var(--splash-float-px) * -1), 0); } }
+@keyframes splash-ring { 0% { opacity: 0; transform: scale(.7); } 20% { opacity: .55; } 100% { opacity: 0; transform: scale(1.7); } }
+@keyframes splash-leaf-in { from { opacity: 0; transform: scale(.5); } to { opacity: 1; transform: none; } }
+@keyframes splash-drift {
+  0%, 100% { transform: translate3d(0, 0, 0) rotate(var(--r, 0deg)); opacity: .55; }
+  50% { transform: translate3d(var(--dx, 0px), var(--dy, -12px), 0) rotate(calc(var(--r, 0deg) + var(--sway, 8deg))); opacity: 1; }
+}
+@keyframes splash-glow { 0%, 100% { opacity: .7; transform: scale(.96); } 50% { opacity: 1; transform: scale(1.04); } }
 @keyframes splash-progress { from { transform: scaleX(0); } to { transform: scaleX(1); } }
-@keyframes splash-glow { 0%, 100% { opacity: .75; } 50% { opacity: 1; } }
-.splash-glow { animation: splash-glow 3s ease-in-out infinite; }
+@keyframes splash-sweep { 0% { transform: translateX(-110%); } 100% { transform: translateX(310%); } }
+@keyframes splash-pulse { 0%, 100% { opacity: .6; } 50% { opacity: 1; } }
+@keyframes splash-status { from { opacity: 0; transform: translate3d(0, 5px, 0); } to { opacity: 1; transform: none; } }
+
+.splash-bar { animation: splash-bar 700ms var(--ease-out-soft) both; }
+.splash-pop { animation: splash-pop 1100ms cubic-bezier(.34, 1.45, .64, 1) 150ms both; will-change: transform, opacity; }
+.splash-rise { animation: splash-rise var(--splash-enter-ms, 800ms) var(--ease-out-soft) both; will-change: transform, opacity; }
+/* Starts once the logo has landed; begins at translateY(0) so the hand-off is seamless. */
+.splash-float { animation: splash-float var(--splash-float-ms, 5000ms) ease-in-out 1s infinite; will-change: transform; }
+.splash-ring { animation: splash-ring var(--splash-ring-ms, 3200ms) ease-out 900ms infinite backwards; will-change: transform, opacity; }
+.splash-leaf-in { animation: splash-leaf-in 800ms var(--ease-out-soft) both; }
+.splash-leaf-drift { animation: splash-drift 6s ease-in-out infinite; will-change: transform, opacity; }
+.splash-glow { animation: splash-glow 4s ease-in-out infinite; }
+.splash-progress { animation: splash-progress var(--splash-ms, 3000ms) cubic-bezier(.4, 0, .2, 1) both; }
 .splash-sweep { animation: splash-sweep 1.4s ease-in-out infinite; }
-.splash-leaf { animation: splash-float 4.2s ease-in-out infinite; }
-.splash-ring { animation: splash-ring 2.4s linear infinite; transform-origin: center; }
-.splash-rise { animation: splash-rise .6s ease-out both; }
+.splash-pulse { animation: splash-pulse 2.2s ease-in-out infinite; }
+.splash-status { animation: splash-status 300ms var(--ease-out-soft) both; }
+
+/* Reduced motion: no looping motion at all. Entrances snap to their end state (via the global rule above),
+   and the progress bar becomes a stepped, honest indicator driven by the component's own timer. */
+@media (prefers-reduced-motion: reduce) {
+  .splash-float, .splash-leaf-drift, .splash-glow, .splash-sweep, .splash-pulse { animation: none; will-change: auto; }
+  .splash-ring, .splash-sweep { display: none; }
+  .splash-progress { animation: none; transform: scaleX(var(--splash-step, 1)); }
+}
 
 /* ---------- Print (receipts and statements) ---------- */
 @media print {
