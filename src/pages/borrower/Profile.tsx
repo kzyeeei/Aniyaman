@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
-import { Alert, Badge, Button, Card, Display, Field, Spinner, TextInput } from '../../components/ui';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Alert, Badge, Button, Card, Display, Field, Modal, Spinner, TextInput } from '../../components/ui';
 import Icon from '../../components/Icon';
 import ProfileAvatar from '../../components/ProfileAvatar';
 import SecurityPinModal, { type SecurityCommitProof } from '../../components/SecurityPinModal';
-import { PasswordChecklist } from '../../components/RecoverySteps';
 import { useAuth } from '../../context/AuthContext';
 import { useQuery } from '../../hooks/useQuery';
 import { STORAGE_BUCKETS, sanitizeFileName, supabase } from '../../lib/supabase';
@@ -29,8 +28,7 @@ import {
   type FieldErrors,
 } from '../../utils/validators';
 
-/* ---------- Section 1: personal details (saved directly) ---------- */
-interface PersonalForm {
+interface FormState {
   firstName: string;
   middleName: string;
   lastName: string;
@@ -41,10 +39,17 @@ interface PersonalForm {
   city: string;
   province: string;
   postalCode: string;
+  email: string;
+  newPassword: string;
+  confirmPassword: string;
+  newPin: string;
+  confirmPin: string;
 }
-type PersonalKey = keyof PersonalForm;
 
-const EMPTY_PERSONAL: PersonalForm = {
+type Key = keyof FormState;
+type Banner = { tone: 'success' | 'error'; text: string };
+const displayOrDash = (value: string | null | undefined) => value?.trim() || '—';
+const EMPTY: FormState = {
   firstName: '',
   middleName: '',
   lastName: '',
@@ -55,10 +60,15 @@ const EMPTY_PERSONAL: PersonalForm = {
   city: '',
   province: '',
   postalCode: '',
+  email: '',
+  newPassword: '',
+  confirmPassword: '',
+  newPin: '',
+  confirmPin: '',
 };
 
-function personalFromProfile(profile: ProfileRow | null): PersonalForm {
-  if (!profile) return EMPTY_PERSONAL;
+function fromProfile(profile: ProfileRow | null, email: string | undefined): FormState {
+  if (!profile) return { ...EMPTY, email: email ?? '' };
   return {
     firstName: profile.first_name,
     middleName: profile.middle_name ?? '',
@@ -70,73 +80,20 @@ function personalFromProfile(profile: ProfileRow | null): PersonalForm {
     city: profile.city_municipality ?? '',
     province: profile.province ?? '',
     postalCode: profile.postal_code ?? '',
+    email: email ?? profile.email,
+    newPassword: '',
+    confirmPassword: '',
+    newPin: '',
+    confirmPin: '',
   };
 }
 
-/* ---------- Section 2: account & security (PIN-gated) ---------- */
-interface SecurityForm {
-  email: string;
-  newPassword: string;
-  confirmPassword: string;
-  newPin: string;
-  confirmPin: string;
-}
-type SecurityKey = keyof SecurityForm;
-
-type Banner = { tone: 'success' | 'error' | 'info'; text: string };
-
-const sameValues = <T extends object>(a: T, b: T) => (Object.keys(a) as (keyof T)[]).every((key) => a[key] === b[key]);
+const PERSONAL_KEYS: Key[] = ['firstName', 'middleName', 'lastName', 'mobile', 'birthDate', 'addressLine', 'barangay', 'city', 'province', 'postalCode'];
 const digitsOnly = (value: string) => value.replace(/\D/g, '').slice(0, 6);
-
-/**
- * Form state that follows its saved baseline (profile row, auth email) until the person starts typing,
- * so background syncs never overwrite unsaved edits.
- */
-function useBaselineForm<T extends object>(baseline: T): [T, Dispatch<SetStateAction<T>>] {
-  const [form, setForm] = useState<T>(baseline);
-  const previous = useRef(baseline);
-  useEffect(() => {
-    const old = previous.current;
-    previous.current = baseline;
-    if (old === baseline) return;
-    setForm((current) => (sameValues(current, old) ? baseline : current));
-  }, [baseline]);
-  return [form, setForm];
-}
-
-function Toast({ toast, onDismiss }: { toast: Banner | null; onDismiss: () => void }) {
-  useEffect(() => {
-    if (!toast) return;
-    const timer = window.setTimeout(onDismiss, 6000);
-    return () => window.clearTimeout(timer);
-  }, [toast, onDismiss]);
-  if (!toast) return null;
-  return (
-    <div className="pointer-events-none fixed inset-x-4 bottom-[max(1rem,env(safe-area-inset-bottom))] z-[70] flex justify-center sm:inset-x-auto sm:right-4 sm:w-96">
-      <div className="pointer-events-auto flex w-full min-w-0 items-start gap-2 rounded-xl bg-surface shadow-2xl">
-        <Alert tone={toast.tone} className="min-w-0 flex-1 break-words">{toast.text}</Alert>
-        <button type="button" aria-label="Dismiss message" onClick={onDismiss} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-muted hover:text-forest">
-          <Icon name="x" className="h-4 w-4" />
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function PasswordInput({ id, value, onChange, label }: { id: string; value: string; onChange: (value: string) => void; label: string }) {
-  const [shown, setShown] = useState(false);
-  return (
-    <div className="relative">
-      <TextInput id={id} className="pr-12" type={shown ? 'text' : 'password'} autoComplete="new-password" value={value} onChange={(event) => onChange(event.target.value)} />
-      <button type="button" aria-label={shown ? `Hide ${label}` : `Show ${label}`} onClick={() => setShown((current) => !current)} className="absolute inset-y-0 right-0 inline-flex w-11 items-center justify-center text-ink-muted hover:text-forest">
-        <Icon name={shown ? 'eyeOff' : 'eye'} className="h-4 w-4" />
-      </button>
-    </div>
-  );
-}
 
 export default function Profile() {
   const { user, profile, profileError, sessionStatus, sessionWarning, refreshProfile, refreshAccount, updateProfile, updatePassword } = useAuth();
+  const baseline = useMemo(() => fromProfile(profile, user?.email), [profile, user?.email]);
   const pinStatus = useQuery(async () => {
     if (!user) return false;
     const { data, error } = await supabase.rpc('get_borrower_pin_status');
@@ -144,191 +101,169 @@ export default function Profile() {
     return data;
   }, [user?.id]);
 
-  const [toast, setToast] = useState<Banner | null>(null);
-  const dismissToast = useMemo(() => () => setToast(null), []);
-
-  /* Section 1 */
-  const personalBaseline = useMemo(() => personalFromProfile(profile), [profile]);
-  const [personal, setPersonal] = useBaselineForm(personalBaseline);
-  const [personalErrors, setPersonalErrors] = useState<FieldErrors<PersonalKey>>({});
-  const [personalBanner, setPersonalBanner] = useState<Banner | null>(null);
-  const [personalSaving, setPersonalSaving] = useState(false);
-  const personalLock = useRef(false);
-
-  /* Section 2 */
-  const currentEmail = user?.email ?? profile?.email ?? '';
-  const securityBaseline = useMemo<SecurityForm>(
-    () => ({ email: currentEmail, newPassword: '', confirmPassword: '', newPin: '', confirmPin: '' }),
-    [currentEmail],
-  );
-  const [security, setSecurity] = useBaselineForm(securityBaseline);
-  const [securityErrors, setSecurityErrors] = useState<FieldErrors<SecurityKey>>({});
-  const [securityBanner, setSecurityBanner] = useState<Banner | null>(null);
+  const [form, setForm] = useState<FormState>(baseline);
+  const [errors, setErrors] = useState<FieldErrors<Key>>({});
+  const [modalOpen, setModalOpen] = useState(false);
   const [pinModalOpen, setPinModalOpen] = useState(false);
+  const pinCommitted = useRef(false);
+  const [pinControlsOpen, setPinControlsOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const saveLock = useRef(false);
+  const [banner, setBanner] = useState<Banner | null>(null);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  /* Avatar */
   const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
   const [avatarSaving, setAvatarSaving] = useState(false);
   const [avatarFileKey, setAvatarFileKey] = useState(0);
   const avatarLock = useRef(false);
+
+  const [pinFields, setPinFields] = useState({ current: '', next: '', confirm: '' });
+  const [pinError, setPinError] = useState<string | null>(null);
+  const [pinMessage, setPinMessage] = useState<Banner | null>(null);
+  const [pinSaving, setPinSaving] = useState(false);
+  const pinSaveLock = useRef(false);
+  const [verifyPin, setVerifyPin] = useState('');
+  const [verifyMessage, setVerifyMessage] = useState<Banner | null>(null);
+  const [verifySaving, setVerifySaving] = useState(false);
+  const pinVerifyLock = useRef(false);
 
   useEffect(() => {
     if (!avatarPreview) return;
     return () => URL.revokeObjectURL(avatarPreview);
   }, [avatarPreview]);
 
-  const emailChanged = security.email.trim().toLowerCase() !== currentEmail.trim().toLowerCase();
+  function openEditor() {
+    setForm(baseline);
+    setErrors({});
+    setModalOpen(true);
+  }
+
+  function closeEditor() {
+    setModalOpen(false);
+    setErrors({});
+    setForm(baseline);
+  }
+
+  function changeField(key: Key, value: string) {
+    setForm((current) => ({ ...current, [key]: value }));
+    setBanner((current) => current?.tone === 'success' ? null : current);
+    if (errors[key]) setErrors((current) => ({ ...current, [key]: undefined }));
+  }
+
+  const currentEmail = (user?.email ?? profile?.email ?? '').trim().toLowerCase();
+  const formEmail = form.email.trim().toLowerCase();
+  const emailChanged = formEmail !== currentEmail;
   const pendingEmail = (user as { new_email?: string } | null)?.new_email ?? null;
-
-  function changePersonal(key: PersonalKey, value: string) {
-    setPersonal((current) => ({ ...current, [key]: value }));
-    setPersonalBanner(null);
-    if (personalErrors[key]) setPersonalErrors((current) => ({ ...current, [key]: undefined }));
-  }
-
-  function changeSecurity(key: SecurityKey, value: string) {
-    setSecurity((current) => ({ ...current, [key]: value }));
-    setSecurityBanner((current) => (current?.tone === 'error' ? null : current));
-    if (securityErrors[key]) setSecurityErrors((current) => ({ ...current, [key]: undefined }));
-  }
-
-  /* ---------- Section 1: Save Profile (no PIN) ---------- */
-  async function handleSaveProfile(event: FormEvent) {
-    event.preventDefault();
-    if (personalLock.current) return;
-    personalLock.current = true;
-    try {
-      const found = collectErrors<PersonalKey>({
-        firstName: validateName(personal.firstName, 'first name'),
-        middleName: validateName(personal.middleName, 'middle name', false),
-        lastName: validateName(personal.lastName, 'last name'),
-        mobile: validateMobile(personal.mobile),
-        birthDate: validateBirthDate(personal.birthDate),
-        addressLine: validateRequiredText(personal.addressLine, 'your street address', 3, 200),
-        barangay: validateRequiredText(personal.barangay, 'your barangay', 2, 100),
-        city: validateRequiredText(personal.city, 'your city or municipality', 2, 100),
-        province: validateRequiredText(personal.province, 'your province', 2, 100),
-        postalCode: validatePostalCode(personal.postalCode),
-      });
-      setPersonalErrors(found);
-      if (hasErrors(found)) {
-        setPersonalBanner({ tone: 'error', text: 'Please fix the highlighted fields and try again.' });
-        document.getElementById(`profile-${(Object.keys(found) as PersonalKey[])[0]}`)?.focus();
-        return;
-      }
-
-      const clean: PersonalForm = {
-        firstName: personal.firstName.trim(),
-        middleName: personal.middleName.trim(),
-        lastName: personal.lastName.trim(),
-        mobile: normalizeMobile(personal.mobile),
-        birthDate: personal.birthDate,
-        addressLine: personal.addressLine.trim(),
-        barangay: personal.barangay.trim(),
-        city: personal.city.trim(),
-        province: personal.province.trim(),
-        postalCode: personal.postalCode.trim(),
-      };
-      if (sameValues(clean, personalBaseline)) {
-        setPersonal(clean);
-        setPersonalBanner({ tone: 'info', text: 'No changes to save.' });
-        return;
-      }
-
-      setPersonalSaving(true);
-      setPersonalBanner(null);
-      const result = await updateProfile({
-        first_name: clean.firstName,
-        middle_name: nullIfBlank(clean.middleName),
-        last_name: clean.lastName,
-        mobile_number: clean.mobile,
-        birth_date: clean.birthDate,
-        address_line: clean.addressLine,
-        barangay: clean.barangay,
-        city_municipality: clean.city,
-        province: clean.province,
-        postal_code: nullIfBlank(clean.postalCode),
-      });
-      if (result.error) {
-        setPersonalBanner({ tone: 'error', text: `We could not save your profile. ${result.error}` });
-        return;
-      }
-      // updateProfile already replaced the profile in AuthContext with the saved row.
-      setPersonal(clean);
-      setPersonalBanner({ tone: 'success', text: 'Profile saved.' });
-      setToast({ tone: 'success', text: 'Profile saved successfully.' });
-    } catch (error) {
-      setPersonalBanner({ tone: 'error', text: `We could not save your profile. ${getErrorMessage(error)}` });
-    } finally {
-      personalLock.current = false;
-      setPersonalSaving(false);
-    }
-  }
-
-  /* ---------- Section 2: Update Security (validate → PIN modal → commit) ---------- */
-  function handleUpdateSecurity(event: FormEvent) {
-    event.preventDefault();
-    setSecurityBanner(null);
-    const wantsPassword = !!security.newPassword || !!security.confirmPassword;
-    const wantsPin = !!security.newPin || !!security.confirmPin;
-    const found = collectErrors<SecurityKey>({
-      email: validateEmail(security.email),
-      newPassword: wantsPassword ? validatePassword(security.newPassword) : null,
-      confirmPassword: wantsPassword && security.newPassword !== security.confirmPassword ? 'Passwords do not match.' : null,
-      newPin: wantsPin ? validatePin(security.newPin, 'new PIN') : null,
-      confirmPin: wantsPin && security.newPin !== security.confirmPin ? 'PINs do not match.' : null,
-    });
-    setSecurityErrors(found);
-    if (hasErrors(found)) {
-      document.getElementById(`security-${(Object.keys(found) as SecurityKey[])[0]}`)?.focus();
-      return;
-    }
-    if (!emailChanged && !wantsPassword && !wantsPin) {
-      setSecurityBanner({ tone: 'info', text: 'Nothing to update. Change your email, password or PIN first.' });
-      return;
-    }
-    setPinModalOpen(true);
-  }
-
-  const changeSummary = [emailChanged && 'email address', security.newPassword && 'password', security.newPin && 'Security PIN'].filter(
+  const changeSummary = [emailChanged && 'email address', form.newPassword && 'password', form.newPin && 'Security PIN'].filter(
     (item): item is string => !!item,
   );
 
-  /** Runs after the PIN gate. Order: password, email, then PIN (the credential used to verify goes last). */
+  /** Saves personal details directly; email, password and PIN changes continue to the PIN check. */
+  async function handleSave(event: FormEvent) {
+    event.preventDefault();
+    if (saveLock.current) return;
+    saveLock.current = true;
+    const wantsPassword = !!form.newPassword || !!form.confirmPassword;
+    const wantsPin = !!form.newPin || !!form.confirmPin;
+    const found = collectErrors<Key>({
+      firstName: validateName(form.firstName, 'first name'),
+      middleName: validateName(form.middleName, 'middle name', false),
+      lastName: validateName(form.lastName, 'last name'),
+      mobile: validateMobile(form.mobile),
+      birthDate: validateBirthDate(form.birthDate),
+      addressLine: validateRequiredText(form.addressLine, 'your street address', 3, 200),
+      barangay: validateRequiredText(form.barangay, 'your barangay', 2, 100),
+      city: validateRequiredText(form.city, 'your city or municipality', 2, 100),
+      province: validateRequiredText(form.province, 'your province', 2, 100),
+      postalCode: validatePostalCode(form.postalCode),
+      email: validateEmail(form.email),
+      newPassword: wantsPassword ? validatePassword(form.newPassword) : null,
+      confirmPassword: wantsPassword && form.newPassword !== form.confirmPassword ? 'Passwords do not match.' : null,
+      newPin: wantsPin ? validatePin(form.newPin, 'new PIN') : null,
+      confirmPin: wantsPin && form.newPin !== form.confirmPin ? 'PINs do not match.' : null,
+    });
+    setErrors(found);
+    if (hasErrors(found)) {
+      const firstInvalid = (Object.keys(found) as Key[])[0];
+      document.getElementById(firstInvalid === 'email' ? 'loginEmail' : firstInvalid)?.focus();
+      saveLock.current = false;
+      return;
+    }
+
+    setSaving(true);
+    setBanner(null);
+    try {
+      const personalChanged = PERSONAL_KEYS.some((key) => form[key].trim() !== baseline[key].trim());
+      if (personalChanged) {
+        const personalResult = await updateProfile({
+          first_name: form.firstName.trim(),
+          middle_name: nullIfBlank(form.middleName),
+          last_name: form.lastName.trim(),
+          mobile_number: normalizeMobile(form.mobile),
+          birth_date: form.birthDate,
+          address_line: form.addressLine.trim(),
+          barangay: form.barangay.trim(),
+          city_municipality: form.city.trim(),
+          province: form.province.trim(),
+          postal_code: nullIfBlank(form.postalCode),
+        });
+        if (personalResult.error) {
+          setBanner({ tone: 'error', text: `We could not save your profile. ${personalResult.error}` });
+          return;
+        }
+      }
+
+      if (emailChanged || wantsPassword || wantsPin) {
+        // Security changes are only committed after the current 6-digit PIN is verified.
+        pinCommitted.current = false;
+        setBanner(personalChanged ? { tone: 'success', text: 'Profile details saved. Confirm your PIN to save your security changes.' } : null);
+        setModalOpen(false);
+        setPinModalOpen(true);
+        return;
+      }
+
+      closeEditor();
+      setBanner({ tone: 'success', text: personalChanged ? 'Profile saved.' : 'No changes to save.' });
+    } catch (error) {
+      setBanner({ tone: 'error', text: `Your profile could not be saved. ${getErrorMessage(error)}` });
+    } finally {
+      saveLock.current = false;
+      setSaving(false);
+    }
+  }
+
+  /** Runs after the PIN check. Order: password, email, then PIN (the credential used to verify goes last). */
   async function commitSecurity(proof: SecurityCommitProof): Promise<string | null> {
-    const newEmail = security.email.trim().toLowerCase();
+    pinCommitted.current = true;
     const applied: string[] = [];
     let failure: string | null = null;
     let emailSynced = false;
     let emailRequested = false;
-
     try {
-      if (security.newPassword) {
-        const result = await updatePassword(security.newPassword);
+      if (form.newPassword) {
+        const result = await updatePassword(form.newPassword);
         if (result.error) failure = `Password: ${result.error}`;
         else applied.push('password');
       }
-
       if (!failure && emailChanged) {
-        const { data, error } = await supabase.auth.updateUser({ email: newEmail });
+        const { data, error } = await supabase.auth.updateUser({ email: formEmail });
         if (error) {
           failure = `Email: ${getErrorMessage(error)}`;
         } else {
           emailRequested = true;
-          applied.push('email request');
           logActivity('Login email change requested', 'security', 'A login email change was requested and needs confirmation.');
-          if (data.user?.email?.toLowerCase() === newEmail) {
-            const sync = await updateProfile({ email: newEmail });
+          if (data.user?.email?.toLowerCase() === formEmail) {
+            const sync = await updateProfile({ email: formEmail });
             if (sync.error) failure = `Your login email changed, but the profile email could not be synchronized. ${sync.error}`;
             else emailSynced = true;
           }
         }
       }
-
       if (proof.pinApplied) {
         applied.push('PIN');
-      } else if (!failure && security.newPin) {
-        const ok = await saveSecurityPin(security.newPin, proof.currentPin);
+      } else if (!failure && form.newPin) {
+        const ok = await saveSecurityPin(form.newPin, proof.currentPin);
         if (ok) {
           applied.push('PIN');
           logActivity('PIN changed', 'security', 'Six-digit Security PIN was changed.');
@@ -340,17 +275,9 @@ export default function Profile() {
       failure = getPinServiceErrorMessage(error);
     }
 
-    // Sync AuthContext (auth user + profile) and the PIN badge, then clear every sensitive input that was applied.
+    // Sync AuthContext (auth user + profile) and the PIN badge so the page updates without a reload.
     const synced = await refreshAccount();
     pinStatus.reload();
-    setSecurity((current) => ({
-      email: emailSynced ? newEmail : currentEmail,
-      newPassword: applied.includes('password') ? '' : current.newPassword,
-      confirmPassword: applied.includes('password') ? '' : current.confirmPassword,
-      newPin: applied.includes('PIN') ? '' : current.newPin,
-      confirmPin: applied.includes('PIN') ? '' : current.confirmPin,
-    }));
-    setSecurityErrors({});
 
     const notices: string[] = [];
     if (applied.includes('password')) notices.push('Password updated.');
@@ -358,39 +285,53 @@ export default function Profile() {
     if (emailRequested) {
       notices.push(
         emailSynced
-          ? `Login email updated to ${newEmail}.`
-          : `Check your new Gmail inbox (${newEmail}) and open the confirmation link. If Secure email change is enabled, also confirm from your old inbox. Your login email changes after you confirm.`,
+          ? `Login email updated to ${formEmail}.`
+          : `Check your new Gmail inbox (${formEmail}) and open the confirmation link. If Secure email change is enabled, also confirm from your old inbox. Your login email changes after you confirm.`,
       );
     }
     if (synced.error) notices.push(`Your screen could not be refreshed automatically. ${synced.error}`);
 
     if (failure) {
-      const saved = notices.length ? `${notices.join(' ')} ` : '';
-      setSecurityBanner({ tone: 'error', text: `${saved}Some changes were not saved. ${failure}` });
-      setToast({ tone: 'error', text: applied.length ? 'Some security changes were not saved.' : 'Security settings were not updated.' });
+      // Keep the editor open with the unsaved fields so the person can fix the problem and retry.
+      setForm((current) => ({
+        ...current,
+        email: emailRequested ? (emailSynced ? formEmail : currentEmail) : current.email,
+        newPassword: applied.includes('password') ? '' : current.newPassword,
+        confirmPassword: applied.includes('password') ? '' : current.confirmPassword,
+        newPin: applied.includes('PIN') ? '' : current.newPin,
+        confirmPin: applied.includes('PIN') ? '' : current.confirmPin,
+      }));
+      setModalOpen(true);
+      setBanner({ tone: 'error', text: `${notices.length ? `${notices.join(' ')} ` : ''}Some changes were not saved. ${failure}` });
     } else {
-      setSecurityBanner({ tone: 'success', text: notices.join(' ') });
-      setToast({ tone: 'success', text: 'Security settings updated.' });
+      closeEditor();
+      setBanner({ tone: 'success', text: notices.join(' ') });
     }
     return null;
+  }
+
+  function closePinModal() {
+    setPinModalOpen(false);
+    // Cancelled before verifying: go back to the editor with everything the person typed.
+    if (!pinCommitted.current) setModalOpen(true);
   }
 
   async function handleAvatarUpload(file: File) {
     if (!user || avatarLock.current) return;
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setPersonalBanner({ tone: 'error', text: 'Choose a JPEG, PNG or WebP image.' });
+      setBanner({ tone: 'error', text: 'Choose a JPEG, PNG or WebP image.' });
       setAvatarFileKey((key) => key + 1);
       return;
     }
     if (file.size > 2 * 1024 * 1024) {
-      setPersonalBanner({ tone: 'error', text: 'Choose an image smaller than 2 MB.' });
+      setBanner({ tone: 'error', text: 'Choose an image smaller than 2 MB.' });
       setAvatarFileKey((key) => key + 1);
       return;
     }
 
     avatarLock.current = true;
     setAvatarSaving(true);
-    setPersonalBanner(null);
+    setBanner(null);
     setAvatarPreview(URL.createObjectURL(file));
     const extension = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
     const path = `${user.id}/${crypto.randomUUID()}-${sanitizeFileName(`avatar.${extension}`)}`;
@@ -404,7 +345,7 @@ export default function Profile() {
       const result = await updateProfile({ avatar_path: path });
       if (result.error) {
         const cleanup = await supabase.storage.from(STORAGE_BUCKETS.profileAvatars).remove([path]);
-        setPersonalBanner({
+        setBanner({
           tone: 'error',
           text: cleanup.error
             ? `${result.error} The newly uploaded picture could not be removed.`
@@ -417,13 +358,13 @@ export default function Profile() {
       if (oldPath) {
         const cleanup = await supabase.storage.from(STORAGE_BUCKETS.profileAvatars).remove([oldPath]);
         if (cleanup.error) {
-          setPersonalBanner({ tone: 'error', text: `Profile picture updated, but the previous file could not be removed. ${cleanup.error.message}` });
+          setBanner({ tone: 'error', text: `Profile picture updated, but the previous file could not be removed. ${cleanup.error.message}` });
           return;
         }
       }
-      setPersonalBanner({ tone: 'success', text: 'Profile picture updated.' });
+      setBanner({ tone: 'success', text: 'Profile picture updated.' });
     } catch (error) {
-      setPersonalBanner({ tone: 'error', text: getErrorMessage(error) });
+      setBanner({ tone: 'error', text: getErrorMessage(error) });
     } finally {
       avatarLock.current = false;
       setAvatarSaving(false);
@@ -437,31 +378,111 @@ export default function Profile() {
     if (!path || avatarLock.current) return;
     avatarLock.current = true;
     setAvatarSaving(true);
-    setPersonalBanner(null);
+    setBanner(null);
     try {
       const result = await updateProfile({ avatar_path: null });
       if (result.error) {
-        setPersonalBanner({ tone: 'error', text: `We could not remove your profile picture. ${result.error}` });
+        setBanner({ tone: 'error', text: `We could not remove your profile picture. ${result.error}` });
         return;
       }
       const cleanup = await supabase.storage.from(STORAGE_BUCKETS.profileAvatars).remove([path]);
-      setPersonalBanner(cleanup.error
+      setBanner(cleanup.error
         ? { tone: 'error', text: `Your profile picture was removed, but its file could not be deleted. ${cleanup.error.message}` }
         : { tone: 'success', text: 'Profile picture removed.' });
     } catch (error) {
-      setPersonalBanner({ tone: 'error', text: `We could not remove your profile picture. ${getErrorMessage(error)}` });
+      setBanner({ tone: 'error', text: `We could not remove your profile picture. ${getErrorMessage(error)}` });
     } finally {
       avatarLock.current = false;
       setAvatarSaving(false);
     }
   }
 
+  async function handlePinSave(event: FormEvent) {
+    event.preventDefault();
+    if (pinSaveLock.current) return;
+    pinSaveLock.current = true;
+    setPinError(null);
+    setPinMessage(null);
+    if (!/^\d{6}$/.test(pinFields.next)) {
+      setPinError('Enter exactly six digits for your new PIN.');
+      pinSaveLock.current = false;
+      return;
+    }
+    if (pinFields.next !== pinFields.confirm) {
+      setPinError('The PIN confirmation does not match.');
+      pinSaveLock.current = false;
+      return;
+    }
+    if (pinStatus.data && !/^\d{6}$/.test(pinFields.current)) {
+      setPinError('Enter your current six-digit PIN to change it.');
+      pinSaveLock.current = false;
+      return;
+    }
+    setPinSaving(true);
+    try {
+      const { data, error } = await supabase.rpc('set_borrower_pin', {
+        p_new_pin: pinFields.next,
+        p_current_pin: pinStatus.data ? pinFields.current : null,
+      });
+      if (error) {
+        setPinMessage({ tone: 'error', text: getPinServiceErrorMessage(error) });
+      } else if (!data) {
+        setPinMessage({ tone: 'error', text: 'The current PIN is incorrect or temporarily locked. Try again later.' });
+      } else {
+        setPinFields({ current: '', next: '', confirm: '' });
+        setPinMessage({ tone: 'success', text: 'Your six-digit PIN is ready to verify payment submissions.' });
+        pinStatus.reload();
+      }
+    } catch (error) {
+      setPinMessage({ tone: 'error', text: getPinServiceErrorMessage(error) });
+    } finally {
+      pinSaveLock.current = false;
+      setPinSaving(false);
+    }
+  }
+
+  async function handlePinVerify(event: FormEvent) {
+    event.preventDefault();
+    if (pinVerifyLock.current) return;
+    pinVerifyLock.current = true;
+    setVerifyMessage(null);
+    if (!/^\d{6}$/.test(verifyPin)) {
+      setVerifyMessage({ tone: 'error', text: 'Enter exactly six digits.' });
+      pinVerifyLock.current = false;
+      return;
+    }
+    setVerifySaving(true);
+    try {
+      const { data, error } = await supabase.rpc('verify_borrower_pin', { p_pin: verifyPin });
+      setVerifyPin('');
+      setVerifyMessage(error
+        ? { tone: 'error', text: getPinServiceErrorMessage(error) }
+        : data
+          ? { tone: 'success', text: 'PIN verified.' }
+          : { tone: 'error', text: 'PIN is incorrect or temporarily locked. Try again later.' });
+      if (!error && data) logActivity('PIN verified', 'security', 'Six-digit payment PIN verified successfully.');
+    } catch (error) {
+      setVerifyPin('');
+      setVerifyMessage({ tone: 'error', text: getPinServiceErrorMessage(error) });
+    } finally {
+      pinVerifyLock.current = false;
+      setVerifySaving(false);
+    }
+  }
+
   const displayName = [profile?.first_name, profile?.middle_name, profile?.last_name].filter(Boolean).join(' ') || user?.email || 'Your account';
+  const savedFullName = [profile?.first_name, profile?.middle_name, profile?.last_name].filter(Boolean).join(' ');
   const metadata = [
-    currentEmail,
+    user?.email ?? profile?.email,
     profile?.mobile_number || [profile?.city_municipality, profile?.province].filter(Boolean).join(', '),
   ].filter(Boolean).join(' · ');
-  const pinLabel = pinStatus.loading ? 'Checking' : pinStatus.error ? 'Unavailable' : pinStatus.data ? 'Configured' : 'Not configured';
+  const pinLabel = pinStatus.loading
+    ? 'Checking'
+    : pinStatus.error
+      ? 'Unavailable'
+      : pinStatus.data
+        ? 'Configured'
+        : 'Not configured';
   const sessionLabel = sessionWarning
     ? 'Needs attention'
     : sessionStatus === 'active'
@@ -471,17 +492,27 @@ export default function Profile() {
         : 'Signed out';
 
   return (
-    <div className="min-w-0 max-w-full space-y-4 overflow-x-hidden">
+    <div className="min-w-0 space-y-4 overflow-x-hidden">
       {profileError && (
         <Alert tone="error" title="Profile data could not be synchronized">
           <p>{profileError}</p>
           <Button type="button" variant="secondary" className="mt-3" onClick={() => void refreshProfile()}>Try again</Button>
         </Alert>
       )}
-
+      {banner && <Alert tone={banner.tone}>{banner.text}</Alert>}
+      {pendingEmail && (
+        <Alert tone="info" title="Email change waiting for confirmation">
+          Open the confirmation link sent to <span className="break-all font-semibold">{pendingEmail}</span> (and your old inbox if Secure email change is on).
+        </Alert>
+      )}
       <section className="flex min-w-0 flex-col gap-4 rounded-2xl border border-line bg-surface p-4 shadow-card sm:flex-row sm:items-center sm:p-5">
         <div className="relative h-20 w-20 shrink-0 self-start sm:self-center">
-          <ProfileAvatar name={displayName} path={profile?.avatar_path} preview={avatarPreview} className="h-20 w-20 text-xl" />
+          <ProfileAvatar
+            name={displayName}
+            path={profile?.avatar_path}
+            preview={avatarPreview}
+            className="h-20 w-20 text-xl"
+          />
           <label className="absolute inset-0 flex cursor-pointer items-center justify-center rounded-full bg-ink/0 text-transparent transition hover:bg-ink/45 hover:text-white focus-within:ring-2 focus-within:ring-crop" title="Change profile photo">
             {avatarSaving ? <Spinner className="h-5 w-5 text-white" /> : <Icon name="edit" className="h-5 w-5" />}
             <input
@@ -512,128 +543,252 @@ export default function Profile() {
         </div>
         <div className="min-w-0 flex-1">
           <Display as="h1" className="break-words text-xl sm:text-2xl">{displayName}</Display>
-          <p className="mt-1 min-w-0 break-all text-sm text-ink-muted">{metadata || 'Contact details not added'}</p>
-          <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2">
+          <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <p className="min-w-0 break-all text-sm text-ink-muted">{metadata || 'Contact details not added'}</p>
             {profile?.role && <Badge tone="green">{ROLE_LABELS[profile.role]}</Badge>}
-            {profile && <Badge tone={profile.is_active ? 'green' : 'red'}>{profile.is_active ? 'Active' : 'Inactive'}</Badge>}
-            <Badge tone={pinStatus.error ? 'red' : pinStatus.data ? 'green' : 'amber'}>PIN: {pinLabel}</Badge>
-            <Badge tone={sessionWarning ? 'amber' : sessionStatus === 'active' ? 'green' : 'gray'}>Session: {sessionLabel}</Badge>
           </div>
-          {profile?.created_at && <p className="mt-2 text-xs text-ink-muted">Member since {formatDate(profile.created_at)}</p>}
-          {sessionWarning && <p className="mt-2 text-xs text-ink-muted">{sessionWarning}</p>}
         </div>
+        <Button variant="secondary" className="shrink-0 self-stretch sm:self-center" onClick={() => openEditor()}>
+          <Icon name="edit" className="h-4 w-4" />
+          Edit
+        </Button>
       </section>
 
-      {/* Section 1 — Personal details: saved directly, no PIN. */}
-      <Card className="min-w-0 !p-4 sm:!p-5">
-        <form onSubmit={handleSaveProfile} noValidate className="min-w-0 space-y-4" aria-label="Personal details">
-          <div>
-            <Display as="h2" className="text-lg">Personal Details</Display>
-            <p className="mt-1 text-sm text-ink-muted">Your name, contact and address. Changes save right away.</p>
-          </div>
-          {personalBanner && <Alert tone={personalBanner.tone}>{personalBanner.text}</Alert>}
-          <div className="grid min-w-0 gap-4 sm:grid-cols-2">
-            <Field label="FIRST NAME" htmlFor="profile-firstName" error={personalErrors.firstName} required>
-              <TextInput id="profile-firstName" autoComplete="given-name" invalid={!!personalErrors.firstName} value={personal.firstName} onChange={(event) => changePersonal('firstName', event.target.value)} />
-            </Field>
-            <Field label="LAST NAME" htmlFor="profile-lastName" error={personalErrors.lastName} required>
-              <TextInput id="profile-lastName" autoComplete="family-name" invalid={!!personalErrors.lastName} value={personal.lastName} onChange={(event) => changePersonal('lastName', event.target.value)} />
-            </Field>
-            <Field label="MIDDLE NAME" htmlFor="profile-middleName" error={personalErrors.middleName}>
-              <TextInput id="profile-middleName" autoComplete="additional-name" invalid={!!personalErrors.middleName} value={personal.middleName} onChange={(event) => changePersonal('middleName', event.target.value)} />
-            </Field>
-            <Field label="PHONE NUMBER" htmlFor="profile-mobile" error={personalErrors.mobile} required>
-              <TextInput id="profile-mobile" className="tabular-nums" type="tel" autoComplete="tel" invalid={!!personalErrors.mobile} value={personal.mobile} onChange={(event) => changePersonal('mobile', event.target.value)} />
-            </Field>
-            <Field label="BIRTH DATE" htmlFor="profile-birthDate" error={personalErrors.birthDate} required>
-              <TextInput id="profile-birthDate" className="h-11 w-full min-w-0 max-w-full tabular-nums" type="date" max={phToday()} invalid={!!personalErrors.birthDate} value={personal.birthDate} onChange={(event) => changePersonal('birthDate', event.target.value)} />
-            </Field>
-            <Field label="STREET / HOUSE / LOT" htmlFor="profile-addressLine" error={personalErrors.addressLine} required>
-              <TextInput id="profile-addressLine" autoComplete="address-line1" invalid={!!personalErrors.addressLine} value={personal.addressLine} onChange={(event) => changePersonal('addressLine', event.target.value)} />
-            </Field>
-            <Field label="BARANGAY" htmlFor="profile-barangay" error={personalErrors.barangay} required>
-              <TextInput id="profile-barangay" invalid={!!personalErrors.barangay} value={personal.barangay} onChange={(event) => changePersonal('barangay', event.target.value)} />
-            </Field>
-            <Field label="CITY / MUNICIPALITY" htmlFor="profile-city" error={personalErrors.city} required>
-              <TextInput id="profile-city" autoComplete="address-level2" invalid={!!personalErrors.city} value={personal.city} onChange={(event) => changePersonal('city', event.target.value)} />
-            </Field>
-            <Field label="PROVINCE" htmlFor="profile-province" error={personalErrors.province} required>
-              <TextInput id="profile-province" autoComplete="address-level1" invalid={!!personalErrors.province} value={personal.province} onChange={(event) => changePersonal('province', event.target.value)} />
-            </Field>
-            <Field label="POSTAL CODE" htmlFor="profile-postalCode" error={personalErrors.postalCode}>
-              <TextInput id="profile-postalCode" className="tabular-nums" inputMode="numeric" autoComplete="postal-code" maxLength={4} invalid={!!personalErrors.postalCode} value={personal.postalCode} onChange={(event) => changePersonal('postalCode', event.target.value.replace(/\D/g, ''))} />
-            </Field>
-          </div>
-          <div className="flex justify-end border-t border-line pt-4">
-            <Button type="submit" className="w-full sm:w-auto" loading={personalSaving}>
-              <Icon name="check" className="h-4 w-4" />
-              Save Profile
-            </Button>
-          </div>
-        </form>
-      </Card>
-
-      {/* Section 2 — Account & security: every change is confirmed with the current 6-digit PIN. */}
-      <Card className="min-w-0 !p-4 sm:!p-5">
-        <form onSubmit={handleUpdateSecurity} noValidate className="min-w-0 space-y-4" aria-label="Account and security settings">
-          <div>
-            <Display as="h2" className="text-lg">Account &amp; Security Settings</Display>
-            <p className="mt-1 text-sm text-ink-muted">Login email, password and Security PIN. You&apos;ll confirm with your current 6-digit PIN before anything is saved.</p>
-          </div>
-          {securityBanner && <Alert tone={securityBanner.tone}>{securityBanner.text}</Alert>}
-          {pendingEmail && (
-            <Alert tone="info" title="Email change waiting for confirmation">
-              Open the confirmation link sent to <span className="break-all font-semibold">{pendingEmail}</span> (and your old inbox if Secure email change is on).
-            </Alert>
-          )}
-          {pinStatus.error && (
-            <Alert tone="error" title="PIN settings unavailable">
-              {getPinServiceErrorMessage(pinStatus.error)}{' '}
-              <button type="button" disabled={pinStatus.loading} className="inline-flex min-h-11 items-center font-semibold underline disabled:opacity-60" onClick={pinStatus.reload}>
-                {pinStatus.loading ? 'Checking…' : 'Try again'}
-              </button>
-            </Alert>
-          )}
-          <div className="grid min-w-0 gap-4 sm:grid-cols-2">
-            <Field label="EMAIL (GMAIL)" htmlFor="security-email" error={securityErrors.email} required className="sm:col-span-2" hint="Changing it sends a confirmation link to the new address.">
-              <TextInput id="security-email" type="email" autoComplete="email" invalid={!!securityErrors.email} value={security.email} onChange={(event) => changeSecurity('email', event.target.value)} />
-            </Field>
-            <Field label="NEW PASSWORD" htmlFor="security-newPassword" error={securityErrors.newPassword} hint="Optional. Leave blank to keep your current password.">
-              <PasswordInput id="security-newPassword" label="new password" value={security.newPassword} onChange={(value) => changeSecurity('newPassword', value)} />
-            </Field>
-            <Field label="CONFIRM NEW PASSWORD" htmlFor="security-confirmPassword" error={securityErrors.confirmPassword}>
-              <PasswordInput id="security-confirmPassword" label="confirm new password" value={security.confirmPassword} onChange={(value) => changeSecurity('confirmPassword', value)} />
-            </Field>
-            {security.newPassword && (
-              <div className="sm:col-span-2">
-                <PasswordChecklist password={security.newPassword} confirm={security.confirmPassword} />
+      <div className="grid min-w-0 gap-4 md:grid-cols-2">
+        <Card className="!p-4 sm:!p-5">
+          <Display as="h2" className="text-lg">Account &amp; role</Display>
+          <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+            {profile?.role && (
+              <div>
+                <dt className="text-xs font-medium text-ink-muted">Role / access level</dt>
+                <dd className="mt-1 font-semibold text-forest">{ROLE_LABELS[profile.role]}</dd>
               </div>
             )}
-            <Field label="NEW 6-DIGIT SECURITY PIN" htmlFor="security-newPin" error={securityErrors.newPin} hint="Optional. Leave blank to keep your current PIN.">
-              <TextInput id="security-newPin" type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="new-password" maxLength={6} invalid={!!securityErrors.newPin} value={security.newPin} onChange={(event) => changeSecurity('newPin', digitsOnly(event.target.value))} className="tabular-nums tracking-[0.3em]" />
-            </Field>
-            <Field label="CONFIRM NEW 6-DIGIT PIN" htmlFor="security-confirmPin" error={securityErrors.confirmPin}>
-              <TextInput id="security-confirmPin" type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="new-password" maxLength={6} invalid={!!securityErrors.confirmPin} value={security.confirmPin} onChange={(event) => changeSecurity('confirmPin', digitsOnly(event.target.value))} className="tabular-nums tracking-[0.3em]" />
-            </Field>
-          </div>
-          <div className="flex justify-end border-t border-line pt-4">
-            <Button type="submit" className="w-full sm:w-auto">
-              <Icon name="shield" className="h-4 w-4" />
-              Update Security
+            {profile && (
+              <div>
+                <dt className="text-xs font-medium text-ink-muted">Account status</dt>
+                <dd className="mt-1"><Badge tone={profile.is_active ? 'green' : 'red'}>{profile.is_active ? 'Active' : 'Inactive'}</Badge></dd>
+              </div>
+            )}
+            {profile?.created_at && (
+              <div>
+                <dt className="text-xs font-medium text-ink-muted">Account created</dt>
+                <dd className="mt-1 tabular-nums text-ink">{formatDate(profile.created_at)}</dd>
+              </div>
+            )}
+            {profile?.updated_at && (
+              <div>
+                <dt className="text-xs font-medium text-ink-muted">Last updated</dt>
+                <dd className="mt-1 tabular-nums text-ink">{formatDate(profile.updated_at)}</dd>
+              </div>
+            )}
+          </dl>
+        </Card>
+
+        <Card className="!p-4 sm:!p-5">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <Display as="h2" className="text-lg">Security &amp; PIN status</Display>
+              <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
+                <div>
+                  <dt className="text-xs font-medium text-ink-muted">6-digit Security PIN</dt>
+                  <dd className="mt-1">
+                    <Badge tone={pinStatus.error ? 'red' : pinStatus.data ? 'green' : 'amber'}>{pinLabel}</Badge>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs font-medium text-ink-muted">Session security</dt>
+                  <dd className="mt-1">
+                    <Badge tone={sessionWarning ? 'amber' : sessionStatus === 'active' ? 'green' : 'gray'}>{sessionLabel}</Badge>
+                  </dd>
+                </div>
+              </dl>
+              {sessionWarning && <p className="mt-3 text-xs text-ink-muted">{sessionWarning}</p>}
+            </div>
+            <Button
+              variant="secondary"
+              className="shrink-0"
+              aria-expanded={pinControlsOpen}
+              aria-controls={pinControlsOpen ? 'profile-pin-controls' : undefined}
+              onClick={() => setPinControlsOpen((open) => !open)}
+            >
+              <Icon name={pinControlsOpen ? 'x' : 'shield'} className="h-4 w-4" />
+              {pinControlsOpen ? 'Hide PIN & Security' : 'Manage PIN & Security'}
             </Button>
           </div>
-        </form>
+          {pinControlsOpen && (
+            <section id="profile-pin-controls" className="mt-5 border-t border-line pt-5">
+              <div className="mb-3">
+                <p className="text-xs font-bold tracking-[0.12em] text-forest">SIX-DIGIT SECURITY PIN</p>
+                <p className="mt-1 text-sm text-ink-muted">Used for secure payment submissions. Five failed attempts temporarily lock verification for 15 minutes.</p>
+              </div>
+              {pinStatus.error && (
+                <Alert tone="error" title="PIN settings unavailable" className="mb-3">
+                  {getPinServiceErrorMessage(pinStatus.error)}{' '}
+                  <button type="button" disabled={pinStatus.loading} className="inline-flex min-h-11 items-center font-semibold underline disabled:opacity-60" onClick={pinStatus.reload}>
+                    {pinStatus.loading ? 'Checking…' : 'Try again'}
+                  </button>
+                </Alert>
+              )}
+              {pinMessage && <Alert tone={pinMessage.tone} className="mb-3">{pinMessage.text}</Alert>}
+              {pinError && <Alert tone="error" className="mb-3">{pinError}</Alert>}
+              <form onSubmit={handlePinSave} noValidate className="space-y-4">
+                {pinStatus.data && (
+                  <Field label="CURRENT PIN" htmlFor="currentPin" required>
+                    <TextInput id="currentPin" type="password" inputMode="numeric" autoComplete="off" maxLength={6} pattern="[0-9]{6}" value={pinFields.current} onChange={(event) => setPinFields((fields) => ({ ...fields, current: event.target.value.replace(/\D/g, '').slice(0, 6) }))} />
+                  </Field>
+                )}
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label={pinStatus.data ? 'NEW PIN' : 'CREATE PIN'} htmlFor="newPin" required>
+                    <TextInput id="newPin" type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} pattern="[0-9]{6}" value={pinFields.next} onChange={(event) => setPinFields((fields) => ({ ...fields, next: event.target.value.replace(/\D/g, '').slice(0, 6) }))} />
+                  </Field>
+                  <Field label="CONFIRM PIN" htmlFor="confirmPin" required>
+                    <TextInput id="confirmPin" type="password" inputMode="numeric" autoComplete="new-password" maxLength={6} pattern="[0-9]{6}" value={pinFields.confirm} onChange={(event) => setPinFields((fields) => ({ ...fields, confirm: event.target.value.replace(/\D/g, '').slice(0, 6) }))} />
+                  </Field>
+                </div>
+                <Button type="submit" variant="secondary" loading={pinSaving} disabled={pinStatus.loading || !!pinStatus.error}>
+                  {pinStatus.data ? 'Change PIN' : 'Set up PIN'}
+                </Button>
+              </form>
+              {pinStatus.data && (
+                <form onSubmit={handlePinVerify} noValidate className="mt-5 space-y-3 border-t border-line pt-4">
+                  <p className="text-sm font-semibold text-ink">Verify payment PIN</p>
+                  {verifyMessage && <Alert tone={verifyMessage.tone}>{verifyMessage.text}</Alert>}
+                  <div className="flex flex-wrap items-end gap-3">
+                    <Field label="SIX-DIGIT PIN" htmlFor="verifyPin" required className="w-full max-w-xs">
+                      <TextInput id="verifyPin" type="password" inputMode="numeric" autoComplete="off" maxLength={6} pattern="[0-9]{6}" value={verifyPin} onChange={(event) => setVerifyPin(event.target.value.replace(/\D/g, '').slice(0, 6))} />
+                    </Field>
+                    <Button type="submit" variant="secondary" loading={verifySaving}>Verify PIN</Button>
+                  </div>
+                </form>
+              )}
+            </section>
+          )}
+        </Card>
+      </div>
+
+      <Card className="min-w-0 !p-4 sm:!p-5">
+        <Display as="h2" className="text-lg">Account information</Display>
+        <dl className="mt-4 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {[
+            { label: 'Full Name', value: savedFullName },
+            { label: 'First Name', value: profile?.first_name },
+            { label: 'Middle Name', value: profile?.middle_name },
+            { label: 'Last Name', value: profile?.last_name },
+            { label: 'Login Email / Gmail', value: user?.email ?? profile?.email },
+            { label: 'Phone Number', value: profile?.mobile_number },
+            { label: 'Birth Date', value: profile?.birth_date ? formatDate(profile.birth_date) : null },
+            { label: 'Street / House / Lot', value: profile?.address_line },
+            { label: 'Barangay', value: profile?.barangay },
+            { label: 'City / Municipality', value: profile?.city_municipality },
+            { label: 'Province', value: profile?.province },
+            { label: 'Postal Code', value: profile?.postal_code },
+          ].map(({ label, value }) => (
+            <div key={label} className="min-w-0 rounded-xl border border-line/80 bg-canvas/60 p-3">
+              <dt className="text-xs font-medium text-ink-muted">{label}</dt>
+              <dd className="mt-1 break-words text-sm text-ink">{displayOrDash(value)}</dd>
+            </div>
+          ))}
+        </dl>
       </Card>
+
+      <Modal open={modalOpen} onClose={closeEditor} title="Edit profile" className="max-w-3xl">
+        <div className="mb-5 flex items-center justify-between gap-3 border-b border-line pb-4">
+          <div>
+            <Display as="h2" className="text-xl">Edit profile</Display>
+            <p className="mt-1 text-sm text-ink-muted">Update your AniYaman contact and sign-in details.</p>
+          </div>
+          <button type="button" aria-label="Close edit profile" onClick={closeEditor} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-ink-muted hover:bg-forest-soft hover:text-forest">
+            <Icon name="x" className="h-5 w-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSave} noValidate className="space-y-5">
+          <section>
+            <p className="mb-3 text-xs font-bold tracking-[0.12em] text-forest">PERSONAL INFORMATION</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="FIRST NAME" htmlFor="firstName" error={errors.firstName} required>
+                <TextInput id="firstName" autoComplete="given-name" value={form.firstName} onChange={(event) => changeField('firstName', event.target.value)} />
+              </Field>
+              <Field label="LAST NAME" htmlFor="lastName" error={errors.lastName} required>
+                <TextInput id="lastName" autoComplete="family-name" value={form.lastName} onChange={(event) => changeField('lastName', event.target.value)} />
+              </Field>
+              <Field label="MIDDLE NAME" htmlFor="middleName" error={errors.middleName}>
+                <TextInput id="middleName" autoComplete="additional-name" value={form.middleName} onChange={(event) => changeField('middleName', event.target.value)} />
+              </Field>
+              <Field label="PHONE NUMBER" htmlFor="mobile" error={errors.mobile} required>
+                <TextInput id="mobile" className="tabular-nums" type="tel" autoComplete="tel" value={form.mobile} onChange={(event) => changeField('mobile', event.target.value)} />
+              </Field>
+              <Field label="BIRTH DATE" htmlFor="birthDate" error={errors.birthDate} required>
+                <TextInput id="birthDate" className="h-11 min-w-0 w-full max-w-full tabular-nums" type="date" max={phToday()} value={form.birthDate} onChange={(event) => changeField('birthDate', event.target.value)} />
+              </Field>
+              <Field label="STREET / HOUSE / LOT" htmlFor="addressLine" error={errors.addressLine} required>
+                <TextInput id="addressLine" autoComplete="address-line1" value={form.addressLine} onChange={(event) => changeField('addressLine', event.target.value)} />
+              </Field>
+              <Field label="BARANGAY" htmlFor="barangay" error={errors.barangay} required>
+                <TextInput id="barangay" value={form.barangay} onChange={(event) => changeField('barangay', event.target.value)} />
+              </Field>
+              <Field label="CITY / MUNICIPALITY" htmlFor="city" error={errors.city} required>
+                <TextInput id="city" autoComplete="address-level2" value={form.city} onChange={(event) => changeField('city', event.target.value)} />
+              </Field>
+              <Field label="PROVINCE" htmlFor="province" error={errors.province} required>
+                <TextInput id="province" autoComplete="address-level1" value={form.province} onChange={(event) => changeField('province', event.target.value)} />
+              </Field>
+              <Field label="POSTAL CODE" htmlFor="postalCode" error={errors.postalCode}>
+                <TextInput id="postalCode" className="tabular-nums" inputMode="numeric" autoComplete="postal-code" maxLength={4} value={form.postalCode} onChange={(event) => changeField('postalCode', event.target.value)} />
+              </Field>
+            </div>
+          </section>
+
+          <section className="border-t border-line pt-5">
+            <p className="mb-1 text-xs font-bold tracking-[0.12em] text-forest">LOGIN &amp; SECURITY</p>
+            <p className="mb-3 text-xs text-ink-muted">Changing your email, password or PIN asks for your current 6-digit PIN before saving.</p>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="LOGIN EMAIL (GMAIL)" htmlFor="loginEmail" error={errors.email} required className="sm:col-span-2">
+                <TextInput id="loginEmail" type="email" autoComplete="email" value={form.email} onChange={(event) => changeField('email', event.target.value)} />
+                <p className="mt-1 text-xs text-ink-muted">Changing your email may require confirming the new address from your inbox.</p>
+              </Field>
+              <Field label="NEW PASSWORD" htmlFor="newPassword" error={errors.newPassword} hint="Leave blank to keep your current password. Use at least 8 characters with a letter and a number.">
+                <div className="relative">
+                  <TextInput id="newPassword" className="pr-12" type={showNewPassword ? 'text' : 'password'} autoComplete="new-password" value={form.newPassword} onChange={(event) => changeField('newPassword', event.target.value)} />
+                  <button type="button" aria-label={showNewPassword ? 'Hide new password' : 'Show new password'} onClick={() => setShowNewPassword((shown) => !shown)} className="absolute inset-y-0 right-0 inline-flex w-11 items-center justify-center text-ink-muted hover:text-forest">
+                    <Icon name={showNewPassword ? 'eyeOff' : 'eye'} className="h-4 w-4" />
+                  </button>
+                </div>
+              </Field>
+              <Field label="CONFIRM PASSWORD" htmlFor="confirmPassword" error={errors.confirmPassword}>
+                <div className="relative">
+                  <TextInput id="confirmPassword" className="pr-12" type={showConfirmPassword ? 'text' : 'password'} autoComplete="new-password" value={form.confirmPassword} onChange={(event) => changeField('confirmPassword', event.target.value)} />
+                  <button type="button" aria-label={showConfirmPassword ? 'Hide confirm password' : 'Show confirm password'} onClick={() => setShowConfirmPassword((shown) => !shown)} className="absolute inset-y-0 right-0 inline-flex w-11 items-center justify-center text-ink-muted hover:text-forest">
+                    <Icon name={showConfirmPassword ? 'eyeOff' : 'eye'} className="h-4 w-4" />
+                  </button>
+                </div>
+              </Field>
+              <Field label="NEW 6-DIGIT PIN" htmlFor="newPinField" error={errors.newPin} hint="Leave blank to keep your current PIN.">
+                <TextInput id="newPinField" type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="new-password" maxLength={6} className="tabular-nums tracking-[0.3em]" value={form.newPin} onChange={(event) => changeField('newPin', digitsOnly(event.target.value))} />
+              </Field>
+              <Field label="CONFIRM NEW PIN" htmlFor="confirmPinField" error={errors.confirmPin}>
+                <TextInput id="confirmPinField" type="password" inputMode="numeric" pattern="[0-9]*" autoComplete="new-password" maxLength={6} className="tabular-nums tracking-[0.3em]" value={form.confirmPin} onChange={(event) => changeField('confirmPin', digitsOnly(event.target.value))} />
+              </Field>
+            </div>
+          </section>
+
+          <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-4">
+            <Button type="button" variant="secondary" className="flex-1 sm:flex-none" onClick={closeEditor}>Cancel</Button>
+            <Button type="submit" className="flex-1 sm:flex-none" loading={saving}><Icon name="check" className="h-4 w-4" />Save Changes</Button>
+          </div>
+        </form>
+
+      </Modal>
 
       <SecurityPinModal
         open={pinModalOpen}
-        onClose={() => setPinModalOpen(false)}
-        email={currentEmail}
-        newPin={security.newPin}
+        onClose={closePinModal}
+        email={user?.email ?? profile?.email ?? ''}
+        newPin={form.newPin}
         summary={changeSummary}
         onVerified={commitSecurity}
       />
-      <Toast toast={toast} onDismiss={dismissToast} />
     </div>
   );
 }
