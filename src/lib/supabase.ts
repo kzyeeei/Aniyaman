@@ -83,6 +83,8 @@ type AppDatabase = Omit<Database, 'public'> & {
       get_borrower_pin_status: { Args: Record<PropertyKey, never>; Returns: boolean };
       set_borrower_pin: { Args: { p_new_pin: string; p_current_pin: string | null }; Returns: boolean };
       verify_borrower_pin: { Args: { p_pin: string }; Returns: boolean };
+      get_borrower_pin_lock_status: { Args: Record<PropertyKey, never>; Returns: { has_pin: boolean; locked_seconds: number; attempts_left: number }[] };
+      reset_borrower_pin_with_email_otp: { Args: { p_new_pin: string }; Returns: boolean };
       submit_payment_with_pin: {
         Args: {
           p_loan_id: string;

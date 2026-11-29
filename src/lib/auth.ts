@@ -152,6 +152,16 @@ function mapRequestError(error: unknown, email: string): RecoveryRequestResult {
   return { status: 'error', message: getErrorMessage(error) };
 }
 
+function otpErrorMessage(error: unknown): string {
+  const e = asErrorLike(error);
+  if (isRateLimited(e)) return 'Too many attempts. Please wait a minute, then try again.';
+  if (/otp_expired|expired/i.test(errorText(e))) return 'That code has expired. Tap Resend code and use the newest email.';
+  if (/invalid|otp|token/i.test(errorText(e))) {
+    return 'That code is incorrect or was replaced by a newer one. Use the latest email we sent, or request a new code.';
+  }
+  return getErrorMessage(error);
+}
+
 /* ---------- Verifying the code ---------- */
 
 /** Returns null on success (a recovery session now exists) or a user-facing message. */
@@ -169,14 +179,99 @@ export async function verifyRecoveryCode(email: string, code: string): Promise<s
       markRecoveryPending(email);
       return null;
     }
-    const e = asErrorLike(error);
-    if (isRateLimited(e)) return 'Too many attempts. Please wait a minute, then try again.';
-    if (/otp_expired|expired/i.test(errorText(e))) return 'That code has expired. Tap Resend code and use the newest email.';
-    if (/invalid|otp|token/i.test(errorText(e))) {
-      return 'That code is incorrect or was replaced by a newer one. Use the latest email we sent, or request a new code.';
-    }
-    return getErrorMessage(error);
+    return otpErrorMessage(error);
   } catch (error) {
     return getErrorMessage(error);
   }
+}
+
+/* ---------- Security PIN (Profile → Account & Security) ---------- */
+
+export const PIN_LENGTH = 6;
+/** Mirrors the server rule in verify_borrower_pin: 5 wrong PINs in a row lock verification for this long. */
+export const PIN_LOCK_MINUTES = 15;
+
+export interface PinLockStatus {
+  hasPin: boolean;
+  /** Seconds until verification unlocks (0 when not locked). */
+  lockedSeconds: number;
+  /** Attempts left before a lock, or null when the server cannot say (older database). */
+  attemptsLeft: number | null;
+}
+
+const isMissingFunction = (error: unknown): boolean => {
+  const e = asErrorLike(error);
+  return e.code === 'PGRST202' || /schema cache|could not find the function/i.test(e.message ?? '');
+};
+
+/** Reads PIN setup + lock state. Falls back to get_borrower_pin_status if the lock-status SQL is not installed yet. */
+export async function getPinLockStatus(): Promise<PinLockStatus> {
+  const { data, error } = await supabase.rpc('get_borrower_pin_lock_status');
+  if (!error) {
+    const row = (Array.isArray(data) ? data[0] : data) as { has_pin: boolean; locked_seconds: number; attempts_left: number } | null | undefined;
+    if (!row) return { hasPin: false, lockedSeconds: 0, attemptsLeft: null };
+    return { hasPin: !!row.has_pin, lockedSeconds: Math.max(0, row.locked_seconds), attemptsLeft: row.attempts_left };
+  }
+  if (!isMissingFunction(error)) throw error;
+  const fallback = await supabase.rpc('get_borrower_pin_status');
+  if (fallback.error) throw fallback.error;
+  return { hasPin: !!fallback.data, lockedSeconds: 0, attemptsLeft: null };
+}
+
+export type PinVerifyResult =
+  | { status: 'ok' }
+  | { status: 'wrong'; attemptsLeft: number | null }
+  | { status: 'locked'; lockedSeconds: number };
+
+/** Verifies the current PIN against borrower_security_settings. Throws on service errors. */
+export async function verifyCurrentPin(pin: string): Promise<PinVerifyResult> {
+  const { data, error } = await supabase.rpc('verify_borrower_pin', { p_pin: pin });
+  if (error) throw error;
+  if (data) return { status: 'ok' };
+  const lock = await getPinLockStatus().catch(() => null);
+  if (lock && lock.lockedSeconds > 0) return { status: 'locked', lockedSeconds: lock.lockedSeconds };
+  return { status: 'wrong', attemptsLeft: lock?.attemptsLeft ?? null };
+}
+
+/** Creates the PIN (currentPin = null) or changes it. Returns false when the current PIN was wrong or the account is locked. */
+export async function saveSecurityPin(newPin: string, currentPin: string | null): Promise<boolean> {
+  const { data, error } = await supabase.rpc('set_borrower_pin', { p_new_pin: newPin, p_current_pin: currentPin });
+  if (error) throw error;
+  return !!data;
+}
+
+/** "Forgot PIN?" step 1: emails a 6-digit code to the signed-in user's own address (no new account is created). */
+export async function requestPinResetCode(email: string): Promise<RecoveryRequestResult> {
+  const normalized = email.trim().toLowerCase();
+  if (isOffline()) return { status: 'error', message: 'You appear to be offline. Connect to the internet, then request the code again.' };
+  try {
+    const { error } = await supabase.auth.signInWithOtp({ email: normalized, options: { shouldCreateUser: false } });
+    if (!error) {
+      saveResendDeadline(normalized, RECOVERY_RESEND_SECONDS);
+      return { status: 'sent' };
+    }
+    return mapRequestError(error, normalized);
+  } catch (error) {
+    return mapRequestError(error, normalized);
+  }
+}
+
+/** "Forgot PIN?" step 2. Returns null on success or a user-facing message. */
+export async function verifyPinResetCode(email: string, code: string): Promise<string | null> {
+  const token = code.replace(/\s+/g, '');
+  if (token.length !== RECOVERY_CODE_LENGTH || !/^[0-9]+$/.test(token)) return `Enter the ${RECOVERY_CODE_LENGTH}-digit code from your email (numbers only).`;
+  if (isOffline()) return 'You appear to be offline. Connect to the internet, then verify the code again.';
+  try {
+    const { error } = await supabase.auth.verifyOtp({ email: email.trim().toLowerCase(), token, type: 'email' });
+    return error ? otpErrorMessage(error) : null;
+  } catch (error) {
+    return getErrorMessage(error);
+  }
+}
+
+/** "Forgot PIN?" step 3: sets a new PIN. The server requires an email-OTP session from the last 10 minutes. */
+export async function resetPinWithEmailOtp(newPin: string): Promise<boolean> {
+  const { data, error } = await supabase.rpc('reset_borrower_pin_with_email_otp', { p_new_pin: newPin });
+  if (error) throw error;
+  return !!data;
 }

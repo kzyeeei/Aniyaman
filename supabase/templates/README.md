@@ -8,6 +8,12 @@
    The app expects exactly 6 digits (`RECOVERY_CODE_LENGTH` in `src/lib/auth.ts`).
 5. **Authentication → URL Configuration**: Site URL = your production URL; add `https://<your-domain>/reset-password` to Redirect URLs.
 
+## 1b. Install the PIN reset ("Magic Link") template
+The Profile screen's **Forgot PIN? Reset via email OTP** sends a 6-digit code with `supabase.auth.signInWithOtp` and verifies it with `verifyOtp({ type: 'email' })`, which uses the **Magic Link** template.
+1. **Authentication → Emails → Templates → Magic Link**: Subject `Your AniYaman PIN reset code: {{ .Token }}`.
+2. Paste the HTML from `pin-reset.html` and **Save**. The body must contain `{{ .Token }}`; a link-only template cannot be used with the code box.
+3. Run `supabase/migrations/20261205000000_pin_lock_status_and_email_recovery.sql` in the SQL Editor (PIN lock countdown + `reset_borrower_pin_with_email_otp`).
+
 ## 2. Enable Custom SMTP (required for reliable Gmail delivery)
 Supabase's built-in mailer is for testing only: it sends a handful of emails per hour for the whole project,
 may only email project team members, and often lands in Spam. Use your own SMTP provider.

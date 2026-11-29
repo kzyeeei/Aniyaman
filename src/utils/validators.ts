@@ -54,6 +54,11 @@ export function validatePassword(value: string): Check {
   return null;
 }
 
+/** Six numeric digits, used for the Security PIN. */
+export function validatePin(value: string, label = 'PIN'): Check {
+  return /^\d{6}$/.test(value) ? null : `${cap(label)} must be exactly 6 digits.`;
+}
+
 export function validateName(value: string, label: string, required = true): Check {
   const v = value.trim();
   if (!v) return required ? `Enter your ${label}.` : null;

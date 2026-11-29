@@ -48,6 +48,8 @@ interface AuthContextValue {
   resendVerification: (email: string) => Promise<AuthResult>;
   refreshSession: () => Promise<AuthResult>;
   refreshProfile: () => Promise<void>;
+  /** Re-reads the auth user (email, pending email change) and the profile row so the UI reflects saved changes. */
+  refreshAccount: () => Promise<AuthResult>;
   updateProfile: (changes: ProfileUpdate) => Promise<AuthResult>;
   updatePassword: (newPassword: string) => Promise<AuthResult>;
 }
@@ -100,6 +102,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [pinVerifiedUserId, setPinVerifiedUserId] = useState<string | null>(() => getVerifiedPinUserId());
   const [isSigningOut, setIsSigningOut] = useState(false);
   const activePinUserId = useRef<string | null>(null);
+  const sessionUserIdRef = useRef<string | null>(null);
   const signingOutRef = useRef(false);
   const sessionOperation = useRef<Promise<void>>(Promise.resolve());
 
@@ -108,6 +111,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let mounted = true;
     supabase.auth.getSession().then(({ data }) => {
       if (!mounted) return;
+      sessionUserIdRef.current = data.session?.user.id ?? null;
       setSession(data.session);
       setSessionStatus(data.session ? 'checking' : 'signed_out');
       if (authChangeRevision.current === 0) {
@@ -144,8 +148,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } else {
         setPinVerifiedUserId(null);
       }
-      setSessionStatus(next ? 'checking' : 'signed_out');
-      if (event === 'SIGNED_IN') {
+      // Token refreshes, profile/credential updates and a same-user email-OTP sign-in must not flip the
+      // session back to 'checking': that swaps the page for a loader and wipes open forms and modals.
+      const sameUser = !!nextUserId && sessionUserIdRef.current === nextUserId;
+      sessionUserIdRef.current = nextUserId;
+      const keepActive = sameUser && event !== 'INITIAL_SESSION';
+      setSessionStatus((current) => (next ? (keepActive && current === 'active' ? 'active' : 'checking') : 'signed_out'));
+      if (event === 'SIGNED_IN' && !keepActive) {
         setSessionMessage(null);
         setSessionWarning(null);
       }
@@ -422,6 +431,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [userId, loadProfile]);
 
+  const refreshAccount = useCallback<AuthContextValue['refreshAccount']>(async () => {
+    try {
+      const { data, error } = await supabase.auth.refreshSession();
+      if (error) return { error: getErrorMessage(error) };
+      if (data.session) setSession(data.session);
+      if (userId) {
+        setProfile(await loadProfile(userId));
+        setProfileError(null);
+      }
+      return { error: null };
+    } catch (error) {
+      return { error: getErrorMessage(error) };
+    }
+  }, [userId, loadProfile]);
+
   const updateProfile = useCallback<AuthContextValue['updateProfile']>(
     async (changes) => {
       if (!userId) return { error: 'You are not signed in.' };
@@ -502,10 +526,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       resendVerification,
       refreshSession,
       refreshProfile,
+      refreshAccount,
       updateProfile,
       updatePassword,
     }),
-    [session, profile, initializing, userId, profileLoading, sessionStatus, profileError, sessionMessage, sessionWarning, pinVerified, isSigningOut, signUp, signIn, signOut, resendVerification, refreshSession, refreshProfile, updateProfile, updatePassword, markPinVerified],
+    [session, profile, initializing, userId, profileLoading, sessionStatus, profileError, sessionMessage, sessionWarning, pinVerified, isSigningOut, signUp, signIn, signOut, resendVerification, refreshSession, refreshProfile, refreshAccount, updateProfile, updatePassword, markPinVerified],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
