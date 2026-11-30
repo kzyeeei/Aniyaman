@@ -14,8 +14,10 @@ import {
   getResendSecondsLeft,
   readRecoveryPending,
   requestPasswordRecoveryCode,
+  setRecoveredPassword,
   verifyRecoveryCode,
 } from '../../lib/auth';
+import { logActivity } from '../../lib/activity';
 import { supabase } from '../../lib/supabase';
 import { getErrorMessage } from '../../utils/errors';
 import { validatePassword } from '../../utils/validators';
@@ -34,7 +36,7 @@ const formatClock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(s
 export default function ResetPassword() {
   const location = useLocation();
   const navigate = useNavigate();
-  const { session, loading, updatePassword, signOut } = useAuth();
+  const { session, loading, signOut } = useAuth();
   const locState = location.state as LocationState;
   const pending = readRecoveryPending();
   const hasPending = !!pending;
@@ -145,12 +147,19 @@ export default function ResetPassword() {
 
     setBusy('save');
     try {
-      const result = await updatePassword(password);
-      if (result.error) {
-        setError(result.error);
-        setSessionExpired(/expired|request a new code/i.test(result.error));
+      const result = await setRecoveredPassword(password);
+      if (result.status === 'expired') {
+        setError('Your reset session expired. Request a new code and try again.');
+        setSessionExpired(true);
         return;
       }
+      if (result.status === 'error') {
+        setError(result.message);
+        setSessionExpired(false);
+        return;
+      }
+      setSessionExpired(false);
+      logActivity('Password changed', 'security', 'Account password was reset with an email code.');
       // Password is changed. Sign out everywhere; if the network hiccups, still clear this device.
       try {
         await signOut();

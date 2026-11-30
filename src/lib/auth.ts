@@ -37,6 +37,11 @@ export function readRecoveryPending(): { email: string } | null {
   return readJson<{ email: string }>(PENDING_KEY);
 }
 
+/** True while this tab is in the middle of a password recovery (code verified or reset link opened). */
+export function isRecoveryInProgress(): boolean {
+  return readRecoveryPending() !== null;
+}
+
 /** Forgets transient recovery state. Keeps the resend timer when the user only changes the email address. */
 export function clearRecoveryState(keepResendTimer = false): void {
   try {
@@ -182,6 +187,50 @@ export async function verifyRecoveryCode(email: string, code: string): Promise<s
     return otpErrorMessage(error);
   } catch (error) {
     return getErrorMessage(error);
+  }
+}
+
+/* ---------- Saving the new password (Step 3) ---------- */
+
+export type RecoveryPasswordResult =
+  | { status: 'ok' }
+  /** There is genuinely no usable recovery session (never created, signed out, or the token expired). */
+  | { status: 'expired' }
+  | { status: 'error'; message: string };
+
+const SESSION_GONE_CODES = ['session_not_found', 'session_expired', 'bad_jwt', 'no_authorization', 'refresh_token_not_found', 'refresh_token_already_used'];
+
+/** Only true for errors that really mean "the session/JWT is gone or expired". */
+function isSessionGone(error: unknown): boolean {
+  const e = asErrorLike(error);
+  if (e.code && SESSION_GONE_CODES.includes(e.code)) return true;
+  return /auth session missing|session.*(missing|not found|expired)|invalid jwt|jwt expired|not authenticated/i.test(e.message ?? '') || e.status === 401;
+}
+
+/**
+ * Sets the new password using the live Supabase session created by verifyOtp (or the email link).
+ * Reads the session from Supabase itself instead of trusting React state, and reports an
+ * "expired" result only when the session is truly gone; any other failure keeps its own message.
+ */
+export async function setRecoveredPassword(newPassword: string): Promise<RecoveryPasswordResult> {
+  if (isOffline()) return { status: 'error', message: 'You appear to be offline. Connect to the internet, then try again.' };
+  try {
+    const { data, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError || !data.session) return { status: 'expired' };
+
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    if (!error) return { status: 'ok' };
+
+    const e = asErrorLike(error);
+    if (/same_password|different from the old password/i.test(errorText(e))) {
+      return { status: 'error', message: 'Choose a password you have not used before.' };
+    }
+    if (isSessionGone(error)) return { status: 'expired' };
+    // weak_password, rate limits, network problems, ...: show what Supabase actually said.
+    return { status: 'error', message: e.code === 'weak_password' && e.message ? e.message : getErrorMessage(error) };
+  } catch (error) {
+    if (isSessionGone(error)) return { status: 'expired' };
+    return { status: 'error', message: getErrorMessage(error) };
   }
 }
 

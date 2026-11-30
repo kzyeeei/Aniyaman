@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import type { AuthChangeEvent, Session, User } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { logActivity, logProfileChanges } from '../lib/activity';
-import { markRecoveryPending } from '../lib/auth';
+import { isRecoveryInProgress, markRecoveryPending } from '../lib/auth';
 import type { Profile, ProfileUpdate, UserRole } from '../types/domain';
 import { getErrorMessage } from '../utils/errors';
 
@@ -187,6 +187,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     const shouldClaim = authChange.event === 'SIGNED_IN';
     const registerInitial = authChange.event === 'INITIAL_SESSION';
+    // A password-recovery session (verifyOtp type 'recovery' or the email link) is not a normal sign-in.
+    // It gets a brand-new session id, so the single-device check would call it "another device",
+    // sign it out and leave Step 3 with no session. Let it live until the reset finishes or is cancelled.
+    const isRecoverySession =
+      authChange.event === 'PASSWORD_RECOVERY' ||
+      (isRecoveryInProgress() && window.location.pathname.startsWith('/reset-password'));
+    if (isRecoverySession) {
+      setSessionStatus('active');
+      setSessionMessage(null);
+      setSessionWarning(null);
+      return;
+    }
     const validate = async () => {
       const result = shouldClaim
         ? await supabase.rpc('claim_active_auth_session')
@@ -254,6 +266,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     const check = async () => {
       if (checking || cancelled) return;
+      if (isRecoveryInProgress() && window.location.pathname.startsWith('/reset-password')) return;
       checking = true;
       try {
         const { data, error } = await supabase.rpc('is_current_auth_session');
